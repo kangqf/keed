@@ -1099,6 +1099,46 @@ static void test_keed_image_decode(void) {
     canvas_free(&c);
 }
 
+/* keed: 只有 33 字节 PNG 头（签名 + IHDR，CRC 不校验）、没有像素数据的「图片」：排版只读头，不碰后面的数据 */
+static void write_png_head(const char *path, unsigned w, unsigned h) {
+    unsigned char b[33] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+    for (int i = 0; i < 4; i++) {
+        b[16 + i] = (unsigned char)(w >> (24 - 8 * i));
+        b[20 + i] = (unsigned char)(h >> (24 - 8 * i));
+    }
+    b[24] = 8; /* 位深 8、灰度 */
+    write_file(path, (const char *)b, sizeof(b));
+}
+
+static void test_keed_image_file_info_and_limits(void) {
+    char tmpl[] = "/tmp/nr-keedhead-XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    CHECK(dir != NULL, "PNG 头测试临时目录");
+    if (!dir) return;
+    char path[256], cut[256];
+    snprintf(path, sizeof(path), "%s/head.png", dir);
+    snprintf(cut, sizeof(cut), "%s/cut.png", dir);
+    write_png_head(path, 1000, 9000);
+    write_file(cut, "\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR", 16);
+    int w = 0, h = 0;
+    CHECK(keed_image_file_info(path, &w, &h) == 0 && w == 1000 && h == 9000,
+          "只读文件前 33 字节（PNG 头）就拿到宽高，不需要像素数据");
+    CHECK(keed_image_file_info(cut, &w, &h) != 0, "PNG 头不完整：读头失败");
+    snprintf(cut, sizeof(cut), "%s/none.png", dir);
+    CHECK(keed_image_file_info(cut, &w, &h) != 0 && keed_image_file_info(NULL, &w, &h) != 0, "文件不存在：读头失败");
+    /* 上限：单边 KEED_IMAGE_MAX_SIDE（16384）、总像素 KEED_IMAGE_MAX_PIXELS（800 万），和抓取端一致 */
+    CHECK(keed_image_size_ok(1000, 8000) && keed_image_size_ok(16384, 488) && keed_image_size_ok(1, 16384),
+          "800 万像素以内、单边不超过 16384 的图可以显示");
+    CHECK(!keed_image_size_ok(1000, 9000), "超过 800 万像素的长图不显示");
+    CHECK(!keed_image_size_ok(20000, 10) && !keed_image_size_ok(1, 16385), "单边超过 16384 的图不显示");
+    CHECK(!keed_image_size_ok(0, 10) && !keed_image_size_ok(10, -1), "宽高不是正数不显示");
+    snprintf(path, sizeof(path), "%s/head.png", dir);
+    remove(path);
+    snprintf(cut, sizeof(cut), "%s/cut.png", dir);
+    remove(cut);
+    rmdir(dir);
+}
+
 static void test_keed_image_blit(void) {
     /* 4x2 → 2x1：每个目标像素是 2x2 块的平均 */
     const unsigned char src[8] = {0, 100, 200, 255, 100, 0, 255, 255};
@@ -1287,6 +1327,7 @@ int main(void) {
     test_keed_image_placeholder(); /* keed: 票 14 */
     test_keed_image_fit();
     test_keed_image_decode();
+    test_keed_image_file_info_and_limits();
     test_keed_image_blit();
     test_keed_image_request();
     test_keed_cache_images();

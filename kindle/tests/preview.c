@@ -61,7 +61,8 @@ typedef struct {
 #define KEED_NEW_ID "0a1b2c3d4e5f"
 #define KEED_NEW_TITLE "某路由器预授权 RCE 复现"
 #define KEED_NOFULL_ID "e1e2e3e4e5e6"
-/* keed: 票 14 回放用的大图文章：1.png 是运行时生成的 300x1500（比一页高，要单独占一页），2.png 站点上没有（404） */
+/* keed: 票 14 回放用的大图文章：1.png 是运行时生成的 300x1500（比一页高，要单独占一页），2.png 站点上没有（404）；
+ * 3.png（1000x9000，超过 800 万像素）和 4.png（20000x10，单边超过 16384）只有 PNG 头，排版时按头部尺寸直接排成「[图]」 */
 #define KEED_TALL_ID "7a11a11a11a1"
 static const char KEED_NEW_ITEM[] =
     "{\"id\":\"" KEED_NEW_ID "\",\"title\":\"" KEED_NEW_TITLE "\",\"source\":\"安全客博客\","
@@ -93,8 +94,10 @@ static const char KEED_TALL_ITEM[] =
 static const char KEED_TALL_ARTICLE[] =
     "{\"v\":1,\"id\":\"" KEED_TALL_ID "\",\"title\":\"长截图：某云控制台越权\",\"source\":\"Blog A\","
     "\"time\":\"12-29 09:00\",\"url\":\"https://blog-a.example.com/p/long-shot\",\"abstract\":\"\","
-    "\"paras\":[\"大图前的一段文字。\",\"[图:1 300x1500]\",\"大图后的一段文字。\",\"[图:2 200x100]\",\"结尾一段。\"],"
-    "\"images\":[{\"n\":1,\"w\":300,\"h\":1500},{\"n\":2,\"w\":200,\"h\":100}]}";
+    "\"paras\":[\"大图前的一段文字。\",\"[图:1 300x1500]\",\"大图后的一段文字。\",\"[图:2 200x100]\",\"结尾一段。\","
+    "\"[图:3 1000x9000]\",\"[图:4 20000x10]\"],"
+    "\"images\":[{\"n\":1,\"w\":300,\"h\":1500},{\"n\":2,\"w\":200,\"h\":100},{\"n\":3,\"w\":1000,\"h\":9000},"
+    "{\"n\":4,\"w\":20000,\"h\":10}]}";
 
 static char *keed_variant_list(int variant, size_t *len) {
     Buf b;
@@ -649,6 +652,28 @@ static int page_has_line(const App *a, int pg, const char *text) {
         if (ln->type == 0 && ln->text && strcmp(ln->text, text) == 0) return 1;
     }
     return 0;
+}
+
+/* keed: 第 pg 页上完全等于 text 的文字行有几行 */
+static int page_count_line(const App *a, int pg, const char *text) {
+    int n = 0;
+    if (pg < 0 || pg >= a->nrpages) return 0;
+    for (int i = 0; i < a->rpages[pg].n; i++) {
+        const RLine *ln = &a->rpages[pg].lines[i];
+        if (ln->type == 0 && ln->text && strcmp(ln->text, text) == 0) n++;
+    }
+    return n;
+}
+
+/* keed: 只有 33 字节 PNG 头（签名 + IHDR）、没有像素数据的「图片」 */
+static int write_png_head(const char *path, unsigned w, unsigned h) {
+    unsigned char b[33] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+    for (int i = 0; i < 4; i++) {
+        b[16 + i] = (unsigned char)(w >> (24 - 8 * i));
+        b[20 + i] = (unsigned char)(h >> (24 - 8 * i));
+    }
+    b[24] = 8;
+    return write_file(path, (const char *)b, sizeof(b));
 }
 
 /* keed: 第 pg 页上文字行 text 的基线 y（设计单位），没有返回 -1 */
@@ -1745,6 +1770,11 @@ int main(int argc, char **argv) {
             snprintf(tpath, sizeof(tpath), "%s/1.png", tall_dir);
             CHECK(canvas_write_png(&tc, tpath) == 0, "生成 300x1500 的大图");
             canvas_free(&tc);
+            snprintf(tpath, sizeof(tpath), "%s/3.png", tall_dir);
+            int head_ok = write_png_head(tpath, 1000, 9000) == 0;
+            snprintf(tpath, sizeof(tpath), "%s/4.png", tall_dir);
+            head_ok = head_ok && write_png_head(tpath, 20000, 10) == 0;
+            CHECK(head_ok, "生成只有 PNG 头的超限图 3.png（1000x9000）、4.png（20000x10）");
             fake.tall_dir = tall_dir;
             fake.keed_list_variant = 3;
             fake.keed_ids[0] = '\0';
@@ -1755,11 +1785,12 @@ int main(int argc, char **argv) {
             tap_u(&app, &pc, "keed_tall_sync", 300, HOME_CARD_CY(0));
             CHECK(app.screen == SCREEN_LIST && app.items.n == 4 && strcmp(fake.keed_ids, KEED_TALL_ID ",") == 0,
                   "同步只下载新增的大图文章");
-            CHECK(fake.n_keed_image == img_before + 2 &&
-                      strcmp(fake.keed_img_log, KEED_TALL_ID "/1," KEED_TALL_ID "/2,") == 0,
-                  "全文之后依次请求它的 2 张图");
-            CHECK(strstr(pc.modal_log, "同步 1/1|同步图片 0/2|同步图片 1/2|同步图片 2/2|") != NULL,
-                  "进度：「同步 1/1」之后是「同步图片 0/2」→「同步图片 2/2」");
+            CHECK(fake.n_keed_image == img_before + 4 &&
+                      strcmp(fake.keed_img_log,
+                             KEED_TALL_ID "/1," KEED_TALL_ID "/2," KEED_TALL_ID "/3," KEED_TALL_ID "/4,") == 0,
+                  "全文之后依次请求它的 4 张图");
+            CHECK(strstr(pc.modal_log, "同步 1/1|同步图片 0/4|同步图片 1/4|同步图片 2/4|同步图片 3/4|同步图片 4/4|") != NULL,
+                  "进度：「同步 1/1」之后是「同步图片 0/4」→「同步图片 4/4」");
             CHECK(keed_cache_has_article(home, KEED_TALL_ID) && keed_cache_has_image(home, KEED_TALL_ID, 1) &&
                       !keed_cache_has_image(home, KEED_TALL_ID, 2),
                   "第 2 张图 404：不进缓存；全文和第 1 张图照常保存");
@@ -1777,6 +1808,10 @@ int main(int argc, char **argv) {
                       page_has_line(&app, 2, "大图后的一段文字。") && page_has_line(&app, 2, "结尾一段。"),
                   "大图前的文字留在第 1 页，后面的文字从第 3 页开始");
             CHECK(reader_image_page(&app, 2, NULL) < 0 && page_has_line(&app, 2, "[图]"), "没下载到的第 2 张图显示「[图]」");
+            CHECK(keed_cache_has_image(home, KEED_TALL_ID, 3) && keed_cache_has_image(home, KEED_TALL_ID, 4) &&
+                      reader_image_page(&app, 3, NULL) < 0 && reader_image_page(&app, 4, NULL) < 0 &&
+                      page_count_line(&app, 2, "[图]") == 3,
+                  "超过 800 万像素、单边超过 16384 的图：排版时按 PNG 头直接排成「[图]」文字，不预留空白页");
             CHECK(images_clear_of_text(&app) && text_fits_footer(&app), "大图不和文字重叠、不压页脚");
             pc.capture = 1;
             pc.label = "keed_tall_page";
