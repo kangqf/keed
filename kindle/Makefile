@@ -4,6 +4,8 @@
 #   make test          解析/存储单元测试 + 启动/停止脚本测试 + 界面预览冒烟测试（输出 PNG 到 preview/）
 #   make preview       仅生成预览截图
 #   make test-san      ASan/UBSan 版本测试
+#   make keed-fixtures 从仓库根 tests/fixtures/reading 同步 keed 跨端样本到 tests/fixtures/keed
+#                      （make test 第一步会校验两边一致，样本过期直接失败）
 #   make live-check    联网冒烟：用原生 HTTPS 客户端走真实接口（QQ 热榜/头条热榜/频道/正文/话题）
 #   make http-test     联网冒烟（等价 live-check，需先构建宿主机 mbedtls）
 # Kindle 交叉编译：
@@ -48,7 +50,7 @@ MBEDTLS_ARM_OBJ := $(patsubst vendor/mbedtls/library/%.c,build/mbedtls-arm/%.o,$
 
 DIST := dist/newsreader-kindle
 
-.PHONY: all test test-san test-scripts preview live-check syntax-check kindle kindle-hf kindle-gcc probe package clean
+.PHONY: all test test-san test-scripts keed-fixtures keed-fixtures-check preview live-check syntax-check kindle kindle-hf kindle-gcc probe package clean
 
 all: test
 
@@ -61,7 +63,7 @@ build/test_core: tests/test_core.c $(PORTABLE_SRC) $(HEADERS) | build
 build/preview: tests/preview.c $(PORTABLE_SRC) $(HEADERS) | build
 	$(HOST_CC) $(HOST_CFLAGS) $(HOST_SAN) -Isrc tests/preview.c $(PORTABLE_SRC) $(HOST_LDLIBS) -o $@
 
-test: build/test_core build/preview
+test: keed-fixtures-check build/test_core build/preview
 	@mkdir -p preview
 	./build/test_core
 	sh tests/test_scripts.sh
@@ -70,6 +72,12 @@ test: build/test_core build/preview
 # 启动/停止脚本行为测试（旧实例、过期 pid、PID 复用误杀防护；纯 sh，可在宿主机运行）
 test-scripts:
 	sh tests/test_scripts.sh
+
+keed-fixtures:
+	sh scripts/sync_keed_fixtures.sh
+
+keed-fixtures-check:
+	sh scripts/sync_keed_fixtures.sh --check
 
 test-san:
 	$(MAKE) test HOST_SAN="-fsanitize=address,undefined -fno-omit-frame-pointer"

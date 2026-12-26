@@ -5,7 +5,7 @@
 #include <stddef.h>
 
 typedef struct {
-    char *kind;     /* "qq" | "tt_topic" | "tt_article" | "tt_micro" | "offline" */
+    char *kind;     /* "qq" | "tt_topic" | "tt_article" | "tt_micro" | "offline" | "keed" */
     char *id;
     char *title;
     char *source;
@@ -39,7 +39,8 @@ typedef enum {
     FEED_QQ_PC,        /* POST getPCList（历史/育儿/理财/电视剧/北京/上海） */
     FEED_TT_HOT,
     FEED_TT_CHANNEL,
-    FEED_OFFLINE
+    FEED_OFFLINE,
+    FEED_KEED          /* keed 精读：待读列表 reading.json，条目 kind="keed" */
 } FeedMode;
 
 typedef struct {
@@ -88,6 +89,18 @@ int sources_parse_qq_channel(const char *body, size_t len, ItemList *out, int *h
 int sources_parse_toutiao_hot(const char *body, size_t len, ItemList *out, char **err);
 int sources_parse_toutiao_channel(const char *body, size_t len, ItemList *out, Cursor *next,
                                   int *has_more, char **err);
+
+/* keed 精读站点根：运行时 NEWSREADER_KEED_SITE > 编译期 KEED_SITE_DEFAULT（-D 可改），不带末尾斜杠 */
+#ifndef KEED_SITE_DEFAULT
+#define KEED_SITE_DEFAULT "https://kangqingfei.cn/keed"
+#endif
+const char *sources_keed_site(void);
+const Feed *sources_keed_feed(void);
+/* 待读列表：GET <站点根>/reading.json?_t=…（防缓存）；全文：GET <站点根>/a/<id>.json */
+void sources_build_keed_list_request(HttpRequest *req);
+void sources_build_keed_article_request(const Item *item, HttpRequest *req);
+/* 解析待读列表，条目 kind="keed"（id/title/source/time/url）；格式不对返回 -1 */
+int sources_parse_keed_list(const char *body, size_t len, ItemList *out, char **err);
 
 int sources_parse_page(const Feed *feed, const char *body, size_t len, const Cursor *cur,
                        ItemList *out, Cursor *next, int *has_more, char **err);

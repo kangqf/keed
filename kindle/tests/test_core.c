@@ -599,6 +599,191 @@ static void test_request_no_cache(void) {
           "tt topic requests no-cache");
 }
 
+/* ------------------------------------------------------------------ */
+/* keed 精读：待读列表 / 全文 JSON（样本由 scripts/sync_keed_fixtures.sh 从仓库根同步）      */
+/* ------------------------------------------------------------------ */
+
+static void test_keed_requests(void) {
+    unsetenv("NEWSREADER_KEED_SITE");
+    CHECK(strcmp(sources_keed_site(), "https://kangqingfei.cn/keed") == 0,
+          "keed 站点根默认 https://kangqingfei.cn/keed");
+    HttpRequest req;
+    sources_build_keed_list_request(&req);
+    CHECK(strcmp(req.method, "GET") == 0, "keed 待读列表 GET");
+    CHECK(strncmp(req.url, "https://kangqingfei.cn/keed/reading.json?_t=", 44) == 0,
+          "keed 待读列表地址 = 站点根/reading.json 且带 _t 防缓存参数");
+    CHECK(req.nheaders <= 8 && has_hdr(&req, "Cache-Control: no-cache"),
+          "keed 待读列表声明 no-cache");
+    char first[1024];
+    snprintf(first, sizeof(first), "%s", req.url);
+    sources_build_keed_list_request(&req);
+    CHECK(strcmp(first, req.url) != 0, "keed 待读列表每次请求 _t 不同");
+    /* 通过统一分页入口（open_feed / 自动刷新走这条路）构造出的也是同一个地址 */
+    const Feed *kf = sources_find("keed");
+    CHECK(kf && kf == sources_keed_feed() && kf->mode == FEED_KEED, "sources_find(keed) 找到精读数据源");
+    if (kf) {
+        sources_build_request(kf, NULL, &req);
+        CHECK(strncmp(req.url, "https://kangqingfei.cn/keed/reading.json?_t=", 44) == 0,
+              "统一入口构造 keed 待读列表请求");
+    }
+
+    Item it;
+    memset(&it, 0, sizeof(it));
+    it.kind = (char *)"keed";
+    it.id = (char *)"cf2293cd6388";
+    sources_build_keed_article_request(&it, &req);
+    CHECK(strcmp(req.method, "GET") == 0 &&
+              strcmp(req.url, "https://kangqingfei.cn/keed/a/cf2293cd6388.json") == 0,
+          "keed 全文地址 = 站点根/a/<id>.json");
+
+    /* 运行时用 NEWSREADER_KEED_SITE 覆盖站点根（末尾斜杠去掉） */
+    setenv("NEWSREADER_KEED_SITE", "http://192.168.1.5:8000/k/", 1);
+    CHECK(strcmp(sources_keed_site(), "http://192.168.1.5:8000/k") == 0,
+          "NEWSREADER_KEED_SITE 覆盖站点根并去掉末尾斜杠");
+    sources_build_keed_list_request(&req);
+    CHECK(strncmp(req.url, "http://192.168.1.5:8000/k/reading.json?_t=", 42) == 0,
+          "覆盖后待读列表走新站点根");
+    sources_build_keed_article_request(&it, &req);
+    CHECK(strcmp(req.url, "http://192.168.1.5:8000/k/a/cf2293cd6388.json") == 0,
+          "覆盖后全文走新站点根");
+    setenv("NEWSREADER_KEED_SITE", "", 1);
+    CHECK(strcmp(sources_keed_site(), "https://kangqingfei.cn/keed") == 0,
+          "NEWSREADER_KEED_SITE 为空时回到默认站点根");
+    unsetenv("NEWSREADER_KEED_SITE");
+}
+
+static void test_keed_list(void) {
+    char *body = read_fixture("keed/reading.json");
+    ItemList list;
+    itemlist_init(&list);
+    char *err = NULL;
+    int rc = sources_parse_keed_list(body, strlen(body), &list, &err);
+    CHECK(rc == 0 && err == NULL, "keed 待读列表样本解析成功");
+    CHECK(list.n == 3, "keed 待读列表样本 3 篇");
+    if (list.n == 3) {
+        Item *a = &list.v[0];
+        CHECK(a->kind && strcmp(a->kind, "keed") == 0, "keed 条目 kind=keed");
+        CHECK(a->id && strcmp(a->id, "ce9ff8e08369") == 0, "keed 条目 id 保持列表顺序");
+        CHECK(a->title && strcmp(a->title, "Weekly security news roundup") == 0, "keed 条目标题");
+        CHECK(a->source && strcmp(a->source, "Blog A") == 0, "keed 条目来源");
+        CHECK(a->time_text && strcmp(a->time_text, "12-26 09:00") == 0, "keed 条目时间");
+        CHECK(a->url && strcmp(a->url, "https://blog-a.example.com/p/weekly-52") == 0, "keed 条目原文地址");
+        CHECK(strcmp(list.v[1].id, "f0526f8c2085") == 0 &&
+                  strcmp(list.v[1].title, "某 OA 前台反序列化漏洞分析") == 0 &&
+                  strcmp(list.v[1].source, "安全客博客") == 0,
+              "keed 第 2 篇中文标题与来源");
+        CHECK(strcmp(list.v[2].id, "cf2293cd6388") == 0, "keed 第 3 篇 id");
+    }
+    itemlist_free(&list);
+    free(err);
+    free(body);
+
+    /* 空列表合法：0 篇、不报错（待读全部读完时就是这样） */
+    const char *empty = "{\"v\":1,\"updated\":\"2026-12-28 11:40\",\"items\":[]}";
+    itemlist_init(&list);
+    err = NULL;
+    rc = sources_parse_keed_list(empty, strlen(empty), &list, &err);
+    CHECK(rc == 0 && list.n == 0, "keed 空待读列表解析为 0 篇");
+    itemlist_free(&list);
+    free(err);
+
+    /* 缺 id 的条目跳过（全文地址拼不出来），其余照常 */
+    const char *partial = "{\"v\":1,\"items\":[{\"title\":\"no id\"},{\"id\":\"../../x\",\"title\":\"evil\"},"
+                          "{\"id\":\"a b?c\"},{\"id\":\"abc123\",\"title\":\"ok\"}]}";
+    itemlist_init(&list);
+    err = NULL;
+    rc = sources_parse_keed_list(partial, strlen(partial), &list, &err);
+    CHECK(rc == 0 && list.n == 1 && strcmp(list.v[0].id, "abc123") == 0, "keed 缺 id 或 id 含路径/URL 特殊字符的条目被跳过");
+    itemlist_free(&list);
+    free(err);
+
+    /* 不是待读列表（HTML 错误页 / 没有 items）→ 失败并给出原因 */
+    const char *bad[] = {"<html>404</html>", "{\"v\":1}", "[1,2]"};
+    for (int i = 0; i < 3; i++) {
+        itemlist_init(&list);
+        err = NULL;
+        rc = sources_parse_keed_list(bad[i], strlen(bad[i]), &list, &err);
+        CHECK(rc != 0 && list.n == 0 && err && *err, "keed 非法待读列表返回错误");
+        itemlist_free(&list);
+        free(err);
+    }
+}
+
+static void test_keed_article(void) {
+    Item it;
+    memset(&it, 0, sizeof(it));
+    it.kind = (char *)"keed";
+    it.id = (char *)"cf2293cd6388";
+    it.title = (char *)"列表里的标题";
+    char *body = read_fixture("keed/a/cf2293cd6388.json");
+    Doc doc;
+    char *err = NULL;
+    int rc = text_parse_keed_article(body, strlen(body), &it, &doc, &err);
+    CHECK(rc == 0 && err == NULL, "keed 全文样本解析成功");
+    CHECK(doc.title && strcmp(doc.title, "Fuzzing the kernel network stack") == 0,
+          "keed 全文标题取自全文 JSON");
+    CHECK(doc.source && strcmp(doc.source, "Blog A") == 0, "keed 全文来源");
+    CHECK(doc.time_text && strcmp(doc.time_text, "12-27 18:30") == 0, "keed 全文时间");
+    CHECK(doc.abstract && strcmp(doc.abstract, "Three bugs found by fuzzing.") == 0, "keed 全文导读");
+    static const char *want[] = {
+        NULL, /* 第一段很长，只比前缀 */
+        "■ Setup",
+        "• syzkaller with custom descriptions",
+        "• QEMU with KASAN enabled",
+        "    $ ./syz-manager -config my.cfg",
+        "    starting 8 VMs",
+        "[图]",
+        "The first crash was a use-after-free in the packet scheduler.",
+    };
+    CHECK(doc.nparas == 8, "keed paras 一一映射为 8 个段落");
+    if (doc.nparas == 8) {
+        CHECK(strncmp(doc.paras[0], "We spent the last month fuzzing the Linux kernel network stack", 62) == 0,
+              "keed 第一段原样");
+        int same = 1;
+        for (int i = 1; i < 8; i++)
+            if (strcmp(doc.paras[i], want[i]) != 0) same = 0;
+        CHECK(same, "keed 小标题/列表项/4 空格代码行/[图] 原样保留（不裁剪开头空格）");
+    }
+    doc_free(&doc);
+    free(body);
+    free(err);
+
+    /* 不经过 HTML 清洗：尖括号、& 实体、连续空格都原样进入段落 */
+    const char *raw = "{\"v\":1,\"id\":\"x1\",\"title\":\"T\",\"source\":\"S\",\"time\":\"\",\"url\":\"\","
+                      "\"abstract\":\"\",\"paras\":[\"a < b && c > d\",\"    <div class=\\\"x\\\">&amp;</div>\","
+                      "\"\",\"tail  two  spaces\"]}";
+    err = NULL;
+    rc = text_parse_keed_article(raw, strlen(raw), &it, &doc, &err);
+    CHECK(rc == 0 && doc.nparas == 3, "keed 空段落跳过，其余段落保留");
+    if (doc.nparas == 3) {
+        CHECK(strcmp(doc.paras[0], "a < b && c > d") == 0 &&
+                  strcmp(doc.paras[1], "    <div class=\"x\">&amp;</div>") == 0 &&
+                  strcmp(doc.paras[2], "tail  two  spaces") == 0,
+              "keed 段落不做 HTML 清洗/实体解码/空白折叠");
+    }
+    doc_free(&doc);
+    free(err);
+
+    /* 全文缺标题时退回列表条目的标题 */
+    const char *notitle = "{\"v\":1,\"id\":\"x1\",\"paras\":[\"p\"]}";
+    err = NULL;
+    rc = text_parse_keed_article(notitle, strlen(notitle), &it, &doc, &err);
+    CHECK(rc == 0 && doc.title && strcmp(doc.title, "列表里的标题") == 0, "keed 全文缺标题时用列表标题");
+    doc_free(&doc);
+    free(err);
+
+    /* 不是全文 JSON / 没有段落 → 失败并给出原因，doc 为空 */
+    const char *bad[] = {"<html>Not Found</html>", "{\"v\":1,\"id\":\"x\"}",
+                         "{\"v\":1,\"paras\":[]}", "{\"v\":1,\"paras\":\"text\"}"};
+    for (int i = 0; i < 4; i++) {
+        err = NULL;
+        rc = text_parse_keed_article(bad[i], strlen(bad[i]), &it, &doc, &err);
+        CHECK(rc != 0 && doc.nparas == 0 && err && *err, "keed 非法全文返回错误");
+        doc_free(&doc);
+        free(err);
+    }
+}
+
 static void test_wake_detection(void) {
     /* 正常 500ms 循环：三钟同步递增，不判唤醒 */
     CHECK(wake_from_suspend(500, 500, 500) == 0, "正常循环不触发待机唤醒");
@@ -646,6 +831,9 @@ int main(void) {
     test_feeds_table();
     test_font_catalog();
     test_request_no_cache();
+    test_keed_requests();
+    test_keed_list();
+    test_keed_article();
     test_wake_detection();
     test_canvas_round_frame();
     printf("\n%d passed, %d failed\n", passed, failed);

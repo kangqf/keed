@@ -637,6 +637,50 @@ int text_parse_toutiao_micro(const Item *item, Doc *doc, char **err) {
 }
 
 /* ------------------------------------------------------------------ */
+/* keed 精读全文                                                         */
+/* ------------------------------------------------------------------ */
+
+static void keed_take_str(char **dst, const JVal *o, const char *key) {
+    const char *s = json_str(o, key);
+    if (s && *s) {
+        free(*dst);
+        *dst = xstrdup(s);
+    }
+}
+
+int text_parse_keed_article(const char *json, size_t len, const Item *item, Doc *doc, char **err) {
+    if (err) *err = NULL;
+    doc_init(doc);
+    char *jerr = NULL;
+    JVal *root = json_parse(json ? json : "", len, &jerr);
+    free(jerr);
+    const JVal *paras = root && root->type == JSON_OBJ ? json_obj_get(root, "paras") : NULL;
+    if (!paras || paras->type != JSON_ARR) {
+        json_free(root);
+        if (err) *err = xstrdup("全文格式不正确");
+        return -1;
+    }
+    for (size_t i = 0; i < json_len(paras); i++) {
+        const JVal *p = json_arr_get(paras, i);
+        if (!p || p->type != JSON_STR || !p->u.str.s[0]) continue;
+        doc_add_para(doc, xstrdup(p->u.str.s));
+    }
+    keed_take_str(&doc->title, root, "title");
+    keed_take_str(&doc->source, root, "source");
+    keed_take_str(&doc->time_text, root, "time");
+    keed_take_str(&doc->abstract, root, "abstract");
+    json_free(root);
+    if (doc->nparas == 0) {
+        doc_free(doc);
+        doc_init(doc);
+        if (err) *err = xstrdup("全文没有内容");
+        return -1;
+    }
+    apply_meta(doc, item, "keed");
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
 /* 今日头条话题聚合                                                      */
 /* ------------------------------------------------------------------ */
 
