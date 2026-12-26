@@ -75,7 +75,7 @@ install 会先检查 env 文件和 webhook，缺了就打印上面的模板并�
 **3. 文件位置**
 
 - 日志：`~/Library/Logs/keed/pusher.log`（stdout 和 stderr 都在这里，每次运行先打一行 `[时间] run`；每次 run 开始时超过 1MB 就截断到最后 200KB）
-- 状态文件：`~/.config/keed/state.json`，`{"last_pushed": "YYYY-MM-DD", "last_reminded": "YYYY-MM-DD"}`，只有 `run` 会写；删掉它等于第一次运行（只推当天）
+- 状态文件：`~/.config/keed/state.json`，`{"last_pushed": "YYYY-MM-DD", "last_reminded": "YYYY-MM-DD"}`，只有 `run` 会写；删掉它等于第一次运行（只推当天）。一份摘要分多条发送、中途失败时，还会多一项 `"partial": {"key": <日期范围的哈希>, "sent": <已发条数>}`：下次运行日期范围没变就从失败的那一条接着发，变了就整份重发；发完后删除。连续发送时每两条之间至少隔 1 秒
 - launchd 配置：`~/Library/LaunchAgents/io.github.kangqf.keed.pusher.plist`
 
 **4. 手动操作**（都不读写状态文件）

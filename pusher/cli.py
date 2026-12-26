@@ -11,11 +11,12 @@ sleep 是限速用的等待函数（连续发送时每两条之间至少隔 1 �
   uninstall        卸载 launchd 任务
   status           查看 launchd 任务状态、日志最后 20 行和状态文件
 
-状态文件（最后推送日期、最后提醒日期）只有 run 会写，status 只读出来显示，其他命令都不碰它。
+状态文件（最后推送日期、最后提醒日期、中途失败的摘要进度）只有 run 会写，status 只读出来显示，其他命令都不碰它。
 run 开始时先检查 launchd 日志（~/Library/Logs/keed/pusher.log），超过 1MB 就截断到最后 200KB。
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -107,12 +108,16 @@ def _send_all(messages: list[str], cfg, send, pacer: _Pacer) -> int:
 
 
 def _load_state(path: Path) -> dict:
-    """{"last_pushed": 最后推送的日期, "last_reminded": 最后提醒的日期}，都是 YYYY-MM-DD，可缺省。"""
+    """{"last_pushed": 最后推送的日期, "last_reminded": 最后提醒的日期, "partial": {"key": 摘要标识, "sent": 已发条数}}。
+    日期都是 YYYY-MM-DD；三项都可缺省。partial 只在一份多条消息的摘要中途发送失败时存在，发完整份后删除。"""
     try:
         state = json.loads(path.read_text(encoding="utf-8"))
         for k in ("last_pushed", "last_reminded"):
             if state.get(k) is not None:
                 date.fromisoformat(state[k])
+        partial = state.get("partial")
+        if partial is not None and not (isinstance(partial.get("key"), str) and isinstance(partial.get("sent"), int)):
+            raise ValueError(f"partial 格式不对：{partial!r}")
         return state
     except FileNotFoundError:
         return {}
@@ -137,7 +142,8 @@ def _site_days(cfg, fetch_json) -> list[str]:
 def _run(cfg, now: datetime, fetch_json, send, state_path: Path, pacer: _Pacer) -> int:
     """周末、9 点前不发；把「上次推送之后到今天」（最多回看 7 天，第一次运行只算今天）站点上有的日期合并成一份摘要。
     今天的数据还没生成：12 点前什么都不做；12 点后先提醒（每天一次），再推之前还没推的日期。
-    只有发送成功才写状态，失败时下一次运行会重试。"""
+    整份摘要发完才更新 last_pushed；中途失败时在 partial 里记下摘要标识和已发条数，
+    下一次运行如果摘要标识没变就从失败的那一条接着发，变了（比如又多了一天数据）就整份重发。"""
     today = now.date()
     if today.weekday() >= 5:
         print(f"{today} 是周末，不推送")
@@ -169,11 +175,28 @@ def _run(cfg, now: datetime, fetch_json, send, state_path: Path, pacer: _Pacer) 
         if not pending:
             print(f"今天（{today}）的数据还没生成，也没有其他待推送的日期")
             return 0
-    code = _send_all(build_messages([_load_day(cfg, fetch_json, d) for d in pending], cfg), cfg, send, pacer)
-    if code == 0:
+    messages = build_messages([_load_day(cfg, fetch_json, d) for d in pending], cfg)
+    # 上次同一份摘要（同样的日期范围）中途失败：从失败的那一条接着发，已发出的不重发；摘要变了就整份重发
+    key = digest_key(pending)
+    partial = state.get("partial") or {}
+    skip = partial.get("sent", 0) if partial.get("key") == key else 0
+    if skip:
+        print(f"上次这份摘要已发出 {skip}/{len(messages)} 条，从第 {skip + 1} 条接着发")
+    sent = skip + _deliver(messages[skip:], cfg, send, pacer)
+    if sent >= len(messages):
         state["last_pushed"] = pending[-1]
+        state.pop("partial", None)
         _save_state(state_path, state)
-    return code
+        return 0
+    if sent > 0:
+        state["partial"] = {"key": key, "sent": sent}
+        _save_state(state_path, state)
+    return 1
+
+
+def digest_key(dates: list[str]) -> str:
+    """摘要的标识：日期范围的哈希。日期范围不变就算同一份摘要。"""
+    return hashlib.sha1(",".join(dates).encode("utf-8")).hexdigest()[:12]
 
 
 def main(argv=None, *, now=None, fetch_json=None, send=None, state_path=None, environ=None,
