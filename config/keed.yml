@@ -11,7 +11,7 @@ fetch:
   workers: 48
   connect_timeout: 8
   read_timeout: 15
-  total_timeout: 40      # 单个源下载总时长上限（秒），防止慢速服务器拖住线程
+  total_timeout: 60      # 单个源下载总时长上限（秒），防止慢速服务器拖住线程
   max_feed_bytes: 20000000   # 解压后大小；部分公众号 feed 带全文，超过 5MB
 
 retention:
