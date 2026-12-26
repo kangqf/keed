@@ -40,6 +40,8 @@ void format_datetime_prefix(const char *s, char *out, size_t cap);
 
 char *read_file(const char *path, size_t *len_out);
 int write_file(const char *path, const char *data, size_t len);
+/* 先写 <path>.tmp 再 rename 覆盖 path：断电时 path 要么是旧内容、要么是新内容，不会只写一半 */
+int write_file_atomic(const char *path, const char *data, size_t len);
 int file_exists(const char *path);
 int mkdir_p(const char *path);
 char *path_join(const char *a, const char *b);

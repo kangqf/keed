@@ -99,7 +99,17 @@ const Feed *sources_keed_feed(void);
 /* 待读列表：GET <站点根>/reading.json?_t=…（防缓存）；全文：GET <站点根>/a/<id>.json */
 void sources_build_keed_list_request(HttpRequest *req);
 void sources_build_keed_article_request(const Item *item, HttpRequest *req);
-/* 解析待读列表，条目 kind="keed"（id/title/source/time/url）；格式不对返回 -1 */
+/* 待读列表与全文 JSON 的数据版本：本程序只认 v=1；不是 1（含缺失）时解析函数返回
+ * KEED_ERR_VERSION，*err 为 KEED_MSG_VERSION（与普通格式错误 -1 区分开，调用方提示升级） */
+#define KEED_DATA_VERSION 1
+#define KEED_ERR_VERSION (-2)
+#define KEED_MSG_VERSION "数据版本不兼容，请升级"
+/* 已解析的 JSON 根对象里 v 是否为 KEED_DATA_VERSION */
+struct JVal;
+int sources_keed_version_ok(const struct JVal *root);
+/* id 白名单：字母、数字、- 和 _，最长 64（id 会拼进全文地址，也直接作本地缓存文件名） */
+int sources_keed_id_ok(const char *id);
+/* 解析待读列表，条目 kind="keed"（id/title/source/time/url）；格式不对返回 -1，版本不对返回 KEED_ERR_VERSION */
 int sources_parse_keed_list(const char *body, size_t len, ItemList *out, char **err);
 
 int sources_parse_page(const Feed *feed, const char *body, size_t len, const Cursor *cur,

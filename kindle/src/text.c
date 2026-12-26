@@ -654,6 +654,11 @@ int text_parse_keed_article(const char *json, size_t len, const Item *item, Doc 
     char *jerr = NULL;
     JVal *root = json_parse(json ? json : "", len, &jerr);
     free(jerr);
+    if (root && root->type == JSON_OBJ && !sources_keed_version_ok(root)) {
+        json_free(root);
+        if (err) *err = xstrdup(KEED_MSG_VERSION);
+        return KEED_ERR_VERSION;
+    }
     const JVal *paras = root && root->type == JSON_OBJ ? json_obj_get(root, "paras") : NULL;
     if (!paras || paras->type != JSON_ARR) {
         json_free(root);

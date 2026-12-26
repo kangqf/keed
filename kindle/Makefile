@@ -38,7 +38,7 @@ KINDLE_DEFS ?=
 
 # 可移植核心（宿主机可编译、可测试）
 PORTABLE_SRC := src/util.c src/json.c src/sources.c src/text.c src/canvas.c src/font.c \
-                src/ui.c src/store.c src/net.c src/app.c
+                src/ui.c src/store.c src/keed_cache.c src/net.c src/app.c
 # Kindle 平台层
 PLATFORM_SRC := $(PORTABLE_SRC) src/fb.c src/input.c src/main.c
 NATIVE_HTTP_SRC := src/http_native.c src/ca_bundle.c

@@ -4,10 +4,12 @@
 
 #include "../src/font.h"
 #include "../src/json.h"
+#include "../src/keed_cache.h"
 #include "../src/sources.h"
 #include "../src/text.h"
 #include "../src/util.h"
 
+#include <dirent.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -784,6 +786,178 @@ static void test_keed_article(void) {
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* keed 精读本地缓存                                                     */
+/* ------------------------------------------------------------------ */
+
+static char *keed_tmp_home(char *tmpl) {
+    char *dir = mkdtemp(tmpl);
+    CHECK(dir != NULL, "keed 缓存测试临时目录");
+    return dir;
+}
+
+static void test_keed_cache_list(void) {
+    char tmpl[] = "/tmp/nr-keedcache-XXXXXX";
+    char *home = keed_tmp_home(tmpl);
+    if (!home) return;
+    size_t len = 123;
+    CHECK(keed_cache_load_list(home, &len) == NULL, "没有缓存时读取待读列表返回 NULL");
+    CHECK(keed_cache_count(home) == -1, "没有缓存时篇数为 -1");
+
+    char *body = read_fixture("keed/reading.json");
+    CHECK(keed_cache_save_list(home, body, strlen(body)) == 0, "保存待读列表");
+    char *got = keed_cache_load_list(home, &len);
+    CHECK(got && len == strlen(body) && memcmp(got, body, len) == 0, "读回的待读列表与保存的逐字节一致");
+    CHECK(keed_cache_count(home) == 3, "缓存列表篇数 = 样本 3 篇");
+    free(got);
+    free(body);
+}
+
+static int dir_has_tmp(const char *dir) {
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    int found = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL)
+        if (strstr(de->d_name, ".tmp")) found = 1;
+    closedir(d);
+    return found;
+}
+
+static void test_keed_cache_articles(void) {
+    char tmpl[] = "/tmp/nr-keedcache-XXXXXX";
+    char *home = keed_tmp_home(tmpl);
+    if (!home) return;
+    const char *ids[] = {"ce9ff8e08369", "f0526f8c2085", "cf2293cd6388"};
+    CHECK(!keed_cache_has_article(home, ids[0]), "没有缓存时全文不存在");
+    size_t len = 7;
+    CHECK(keed_cache_load_article(home, ids[0], &len) == NULL, "没有缓存时读取全文返回 NULL");
+
+    char *bodies[3];
+    for (int i = 0; i < 3; i++) {
+        char name[64];
+        snprintf(name, sizeof(name), "keed/a/%s.json", ids[i]);
+        bodies[i] = read_fixture(name);
+        CHECK(keed_cache_save_article(home, ids[i], bodies[i], strlen(bodies[i])) == 0, "保存全文");
+    }
+    CHECK(keed_cache_has_article(home, ids[1]), "保存后全文存在");
+    char *got = keed_cache_load_article(home, ids[2], &len);
+    CHECK(got && len == strlen(bodies[2]) && memcmp(got, bodies[2], len) == 0, "读回的全文与保存的逐字节一致");
+    free(got);
+    /* 缓存里的全文能直接交给 text_parse_keed_article */
+    Item it;
+    memset(&it, 0, sizeof(it));
+    it.kind = (char *)"keed";
+    it.id = (char *)ids[2];
+    got = keed_cache_load_article(home, ids[2], &len);
+    Doc doc;
+    char *err = NULL;
+    CHECK(got && text_parse_keed_article(got, len, &it, &doc, &err) == 0 && doc.nparas == 8,
+          "缓存的全文可直接解析为 8 段");
+    doc_free(&doc);
+    free(err);
+    free(got);
+
+    /* 覆盖写：新内容替换旧内容，目录里不留临时文件 */
+    const char *newer = "{\"v\":1,\"id\":\"cf2293cd6388\",\"paras\":[\"updated\"]}";
+    CHECK(keed_cache_save_article(home, ids[2], newer, strlen(newer)) == 0, "覆盖保存全文");
+    got = keed_cache_load_article(home, ids[2], &len);
+    CHECK(got && strcmp(got, newer) == 0, "覆盖后读到的是新内容");
+    free(got);
+    char adir[512];
+    snprintf(adir, sizeof(adir), "%s/keed/a", home);
+    CHECK(!dir_has_tmp(adir), "全文目录里不留 .tmp 临时文件");
+
+    /* id 白名单：路径穿越 / 空 / 特殊字符一律拒绝，不在缓存目录外落盘 */
+    const char *bad_ids[] = {"../evil", "", "a/b", "a b", NULL};
+    for (int i = 0; i < 5; i++) {
+        CHECK(keed_cache_save_article(home, bad_ids[i], "{}", 2) != 0, "非法 id 拒绝保存");
+        CHECK(!keed_cache_has_article(home, bad_ids[i]), "非法 id 视为不存在");
+    }
+    char evil[512];
+    snprintf(evil, sizeof(evil), "%s/keed/evil.json", home);
+    CHECK(!file_exists(evil), "路径穿越 id 没有写到 a/ 目录外");
+
+    /* 和离线文章目录分开：在 offline/ 放一个同名文件，清理缓存时不受影响 */
+    char odir[512], ofile[600];
+    snprintf(odir, sizeof(odir), "%s/offline", home);
+    mkdir_p(odir);
+    snprintf(ofile, sizeof(ofile), "%s/%s.json", odir, ids[2]);
+    write_file(ofile, "x", 1);
+    /* 残留的临时文件（模拟写到一半断电）也会被清掉 */
+    char stale[600];
+    snprintf(stale, sizeof(stale), "%s/%s.json.tmp", adir, ids[0]);
+    write_file(stale, "half", 4);
+
+    ItemList keep;
+    itemlist_init(&keep);
+    Item k;
+    memset(&k, 0, sizeof(k));
+    k.kind = xstrdup("keed");
+    k.id = xstrdup(ids[0]);
+    itemlist_push(&keep, k);
+    memset(&k, 0, sizeof(k));
+    k.kind = xstrdup("keed");
+    k.id = xstrdup("aaaaaaaaaaaa"); /* 列表里有、本地还没有：不影响清理 */
+    itemlist_push(&keep, k);
+    int removed = keed_cache_prune(home, &keep);
+    CHECK(removed == 2, "清理删掉列表里已经没有的 2 篇");
+    CHECK(keed_cache_has_article(home, ids[0]), "列表里还有的全文保留");
+    CHECK(!keed_cache_has_article(home, ids[1]) && !keed_cache_has_article(home, ids[2]),
+          "列表里已经没有的全文被删除");
+    CHECK(!dir_has_tmp(adir), "清理时一并删掉残留的临时文件");
+    CHECK(file_exists(ofile), "清理不动离线文章目录");
+    itemlist_free(&keep);
+
+    /* 清理不动待读列表本身 */
+    char *list = read_fixture("keed/reading.json");
+    keed_cache_save_list(home, list, strlen(list));
+    itemlist_init(&keep);
+    CHECK(keed_cache_prune(home, &keep) == 1 && keed_cache_count(home) == 3, "清空全文后待读列表缓存仍在");
+    itemlist_free(&keep);
+    free(list);
+
+    /* 缓存里的列表版本不兼容：篇数按没有缓存处理 */
+    const char *v2 = "{\"v\":2,\"items\":[{\"id\":\"abc\"}]}";
+    keed_cache_save_list(home, v2, strlen(v2));
+    CHECK(keed_cache_count(home) == -1, "缓存列表 v=2 时篇数为 -1");
+    for (int i = 0; i < 3; i++) free(bodies[i]);
+}
+
+/* 数据版本不是 1：列表与全文都返回 KEED_ERR_VERSION，并提示升级（不当成普通格式错误） */
+static void test_keed_version(void) {
+    const char *v2list = "{\"v\":2,\"updated\":\"2027-01-01 08:00\",\"items\":[{\"id\":\"abc123\",\"title\":\"t\"}]}";
+    ItemList list;
+    itemlist_init(&list);
+    char *err = NULL;
+    int rc = sources_parse_keed_list(v2list, strlen(v2list), &list, &err);
+    CHECK(rc == KEED_ERR_VERSION && list.n == 0, "待读列表 v=2 返回版本不兼容、不产出条目");
+    CHECK(err && strcmp(err, "数据版本不兼容，请升级") == 0, "待读列表 v=2 提示「数据版本不兼容，请升级」");
+    itemlist_free(&list);
+    free(err);
+
+    const char *nov = "{\"items\":[]}";
+    itemlist_init(&list);
+    err = NULL;
+    rc = sources_parse_keed_list(nov, strlen(nov), &list, &err);
+    CHECK(rc == KEED_ERR_VERSION, "待读列表缺 v 也按版本不兼容处理");
+    itemlist_free(&list);
+    free(err);
+
+    Item it;
+    memset(&it, 0, sizeof(it));
+    it.kind = (char *)"keed";
+    it.id = (char *)"abc123";
+    const char *v2art = "{\"v\":2,\"id\":\"abc123\",\"title\":\"T\",\"paras\":[\"p\"]}";
+    Doc doc;
+    err = NULL;
+    rc = text_parse_keed_article(v2art, strlen(v2art), &it, &doc, &err);
+    CHECK(rc == KEED_ERR_VERSION && doc.nparas == 0, "全文 v=2 返回版本不兼容、doc 为空");
+    CHECK(err && strcmp(err, "数据版本不兼容，请升级") == 0, "全文 v=2 提示「数据版本不兼容，请升级」");
+    doc_free(&doc);
+    free(err);
+}
+
 static void test_wake_detection(void) {
     /* 正常 500ms 循环：三钟同步递增，不判唤醒 */
     CHECK(wake_from_suspend(500, 500, 500) == 0, "正常循环不触发待机唤醒");
@@ -834,6 +1008,9 @@ int main(void) {
     test_keed_requests();
     test_keed_list();
     test_keed_article();
+    test_keed_version();
+    test_keed_cache_list();
+    test_keed_cache_articles();
     test_wake_detection();
     test_canvas_round_frame();
     printf("\n%d passed, %d failed\n", passed, failed);

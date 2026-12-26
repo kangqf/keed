@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 #include <time.h>
 
 void *xmalloc(size_t n) {
@@ -314,6 +315,29 @@ int write_file(const char *path, const char *data, size_t len) {
     size_t wrote = len ? fwrite(data, 1, len, f) : 0;
     int rc = fclose(f);
     return (wrote == len && rc == 0) ? 0 : -1;
+}
+
+int write_file_atomic(const char *path, const char *data, size_t len) {
+    if (!path || !*path) return -1;
+    size_t n = strlen(path) + 5;
+    char *tmp = xmalloc(n);
+    snprintf(tmp, n, "%s.tmp", path);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) {
+        free(tmp);
+        return -1;
+    }
+    size_t wrote = len ? fwrite(data, 1, len, f) : 0;
+    int ok = wrote == len && fflush(f) == 0;
+    if (ok) fsync(fileno(f));
+    if (fclose(f) != 0) ok = 0;
+    if (!ok || rename(tmp, path) != 0) {
+        remove(tmp);
+        free(tmp);
+        return -1;
+    }
+    free(tmp);
+    return 0;
 }
 
 int file_exists(const char *path) {

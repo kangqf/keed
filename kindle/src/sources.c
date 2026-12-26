@@ -724,7 +724,7 @@ static char *keed_str(const JVal *o, const char *key) {
 }
 
 /* id 会拼进全文地址（以及后续的本地缓存文件名），只接受字母、数字、- 和 _ */
-static int keed_id_ok(const char *id) {
+int sources_keed_id_ok(const char *id) {
     if (!id || !*id || strlen(id) > 64) return 0;
     for (const char *p = id; *p; p++) {
         char c = *p;
@@ -735,10 +735,20 @@ static int keed_id_ok(const char *id) {
     return 1;
 }
 
+int sources_keed_version_ok(const JVal *root) {
+    const JVal *v = root && root->type == JSON_OBJ ? json_obj_get(root, "v") : NULL;
+    return v && v->type == JSON_NUM && v->u.num.d == (double)KEED_DATA_VERSION;
+}
+
 int sources_parse_keed_list(const char *body, size_t len, ItemList *out, char **err) {
     char *jerr = NULL;
     JVal *root = json_parse(body ? body : "", len, &jerr);
     free(jerr);
+    if (root && root->type == JSON_OBJ && !sources_keed_version_ok(root)) {
+        json_free(root);
+        set_err(err, KEED_MSG_VERSION);
+        return KEED_ERR_VERSION;
+    }
     const JVal *items = root && root->type == JSON_OBJ ? json_obj_get(root, "items") : NULL;
     if (!items || items->type != JSON_ARR) {
         json_free(root);
@@ -749,7 +759,7 @@ int sources_parse_keed_list(const char *body, size_t len, ItemList *out, char **
         const JVal *o = json_arr_get(items, i);
         if (!o || o->type != JSON_OBJ) continue;
         const char *id = json_str(o, "id");
-        if (!keed_id_ok(id)) continue;
+        if (!sources_keed_id_ok(id)) continue;
         Item it;
         memset(&it, 0, sizeof(it));
         it.kind = xstrdup("keed");
