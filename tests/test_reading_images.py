@@ -383,3 +383,25 @@ def test_crawler_image_limits_match_kindle_decoder_limits():
     assert int(defs["KEED_IMAGE_MAX_PIXELS"]) == im.MAX_PIXELS == 8_000_000
     assert int(defs["KEED_IMAGE_MAX_SIDE"]) == im.MAX_HEIGHT == 16384
     assert im.MAX_WIDTH <= im.MAX_HEIGHT
+
+
+def test_too_many_images_note_counts_toward_the_60kb_limit(env):
+    """超过 20 张时的「图片过多」说明也算进 60KB：截断后加上这段说明，整篇仍不超过 60KB。"""
+    site = "https://blog-a.example.com/many/"
+    urls = [f"{site}{k}.png" for k in range(1, 23)]                     # 22 张，后 2 张超出上限
+
+    def gray(w, h):
+        buf = io.BytesIO()
+        Image.new("L", (w, h), 200).save(buf, "PNG")
+        return buf.getvalue()
+
+    images = FakeImages({u: ("image/png", gray(1000, 1200)) for u in urls})
+    body = "".join(f'<img src="{u}">' for u in urls) + "".join(
+        f'<p>第 {i} 段：{"堆溢出利用细节。" * 40}</p>' for i in range(70))   # 正文约 70KB，会被截断
+
+    docs, aid, art, gh = run(env, body, images)
+
+    paras = art["paras"]
+    assert "已截断" in paras[-1]
+    assert any("图片过多" in p for p in paras)
+    assert sum(len(p.encode("utf-8")) for p in paras) <= 60 * 1024

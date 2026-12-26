@@ -241,15 +241,32 @@ def _size(p: "str | ImageRef") -> int:
     return IMG_PLACEHOLDER_MAX if isinstance(p, ImageRef) else len(p.encode("utf-8"))
 
 
-def truncate(paras: "list[str | ImageRef]", max_bytes: int = MAX_BYTES) -> "list[str | ImageRef]":
-    """段落 UTF-8 字节总数不超过 max_bytes（含截断提示）。超出时整段保留到放不下为止，
-    放不下的那一段按字符截短（图片段落不截），最后追加一段截断提示。"""
-    if sum(_size(p) for p in paras) <= max_bytes:
-        return paras
-    budget = max_bytes - len(TRUNCATED.encode("utf-8"))
-    out: list[str] = []
+_NOTE_SIZE = len(TOO_MANY_IMAGES.encode("utf-8"))
+
+
+def _sizes(paras: "list[str | ImageRef]") -> list[int]:
+    """每段的预算字节数。第 IMAGE_MAX_COUNT+1 张图起会超出每篇上限，精读处理会在超出的第一张后面
+    插一段 TOO_MANY_IMAGES，这段说明的字节数算在第 IMAGE_MAX_COUNT+1 张图上。"""
+    out, n_img = [], 0
     for p in paras:
         n = _size(p)
+        if isinstance(p, ImageRef):
+            n_img += 1
+            if n_img == IMAGE_MAX_COUNT + 1:
+                n += _NOTE_SIZE
+        out.append(n)
+    return out
+
+
+def truncate(paras: "list[str | ImageRef]", max_bytes: int = MAX_BYTES) -> "list[str | ImageRef]":
+    """段落 UTF-8 字节总数不超过 max_bytes（含截断提示和精读处理之后会加的「图片过多」说明）。
+    超出时整段保留到放不下为止，放不下的那一段按字符截短（图片段落不截），最后追加一段截断提示。"""
+    sizes = _sizes(paras)
+    if sum(sizes) <= max_bytes:
+        return paras
+    budget = max_bytes - len(TRUNCATED.encode("utf-8"))
+    out: list[str | ImageRef] = []
+    for p, n in zip(paras, sizes):
         if n <= budget:
             out.append(p)
             budget -= n
