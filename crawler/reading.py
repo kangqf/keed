@@ -12,7 +12,10 @@ from __future__ import annotations
 
 import html
 import os
+import random
 import re
+import subprocess
+import time
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -102,7 +105,8 @@ def parse_issue_id(title: str) -> str | None:
 
 
 def handle_issue(data_dir: Path, cfg: dict, number: int, gh=None, getter: Getter = http_get,
-                 page_getter: Getter = http_get_page, now=None) -> int:
+                 page_getter: Getter = http_get_page, now=None, repo=None) -> int:
+    """处理一个 issue 事件。repo（GitRepo 或同接口的对象）不为空时，处理完把 data 分支推送上去（见 publish）。"""
     data_dir = Path(data_dir)
     gh = gh or GitHubClient.from_env(cfg["repo"])
     now = now or now_local(cfg["timezone_offset"])
@@ -113,7 +117,78 @@ def handle_issue(data_dir: Path, cfg: dict, number: int, gh=None, getter: Getter
     if iss.get("state") == "open":
         _mark(data_dir, cfg, iss, gh, getter, page_getter)
     rebuild_reading(data_dir, cfg, gh=gh, now=now)
+    if repo is not None:
+        publish(data_dir, cfg, gh, repo, f"data: 精读 #{number}", now=now)
     return 0
+
+
+PUBLISH_ATTEMPTS = 5
+
+
+def publish(data_dir: Path, cfg: dict, gh, repo, message: str, now=None, attempts: int = PUBLISH_ATTEMPTS) -> None:
+    """把本次运行写的文件推送到 data 分支。
+
+    精读运行按 issue 各自一个并发组，可能和别的精读运行、每日抓取同时写 data 分支。每次尝试：
+    拉取并 rebase 到远端最新版本 → 在 rebase 后的内容上，用 GitHub API 的打开 issue 和分支上现有的全文文件
+    重新生成 reading.json / reading.html → 提交 → 推送；远端在这期间又前进了就重来，最多 attempts 次。
+    待读列表永远不取本次运行的局部结果，所以无论运行之间怎样交错，最后一次成功推送的列表都是完整的。
+    """
+    repo.save(message)
+    for attempt in range(1, attempts + 1):
+        repo.sync()
+        rebuild_reading(data_dir, cfg, gh=gh, now=now)
+        repo.save(message)
+        if repo.push():
+            print(f"[+] 已推送 data 分支（第 {attempt} 次尝试）")
+            return
+        print(f"[!] 推送被拒绝（远端有新提交），第 {attempt} 次，稍后重试")
+        if attempt < attempts:
+            repo.wait(attempt)
+    raise RuntimeError(f"推送 data 分支失败：重试 {attempts} 次后远端仍在变化")
+
+
+class GitRepo:
+    """data 分支检出目录的 git 操作（publish 用）。推送凭据来自 actions/checkout 写入的配置。"""
+
+    def __init__(self, path: Path, remote: str = "origin", branch: str = "data"):
+        self.path, self.remote, self.branch = Path(path), remote, branch
+        self._msg = "data: 更新"
+
+    def _git(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+        r = subprocess.run(["git", *args], cwd=self.path, capture_output=True, text=True)
+        if check and r.returncode != 0:
+            raise RuntimeError(f"git {' '.join(args)} 失败：{r.stderr.strip()[:500]}")
+        return r
+
+    def save(self, message: str) -> None:
+        self._msg = message
+        self._git("add", "-A")
+        if self._git("diff", "--cached", "--quiet", check=False).returncode != 0:
+            self._git("commit", "-q", "-m", message)
+
+    def sync(self) -> None:
+        upstream = f"{self.remote}/{self.branch}"
+        self._git("fetch", "-q", self.remote, f"+refs/heads/{self.branch}:refs/remotes/{upstream}")
+        base = self._git("merge-base", "HEAD", upstream).stdout.strip()
+        if int(self._git("rev-list", "--count", f"{base}..HEAD").stdout.strip() or 0) > 1:
+            # 之前的尝试留下了多个本地提交：压成一个再 rebase
+            self._git("reset", "-q", "--soft", base)
+            self._git("commit", "-q", "-m", self._msg)
+        # -X theirs：rebase 里 theirs 指正在重放的本地提交。只可能在 reading.json / reading.html 上冲突，
+        # 反正马上会在 rebase 后的内容上重新生成，所以取哪一边都无所谓，只要不中断。
+        r = self._git("rebase", "-q", "-X", "theirs", upstream, check=False)
+        if r.returncode != 0:
+            self._git("rebase", "--abort", check=False)
+            raise RuntimeError(f"rebase 失败：{r.stderr.strip()[:500]}")
+
+    def push(self) -> bool:
+        r = self._git("push", "-q", self.remote, f"HEAD:refs/heads/{self.branch}", check=False)
+        if r.returncode != 0:
+            print(f"[!] git push：{r.stderr.strip()[:300]}")
+        return r.returncode == 0
+
+    def wait(self, attempt: int) -> None:
+        time.sleep(attempt * 3 + random.uniform(0, 2))
 
 
 def rebuild_reading(data_dir: Path, cfg: dict, gh=None, now=None) -> dict:
