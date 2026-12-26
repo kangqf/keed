@@ -58,3 +58,17 @@
 - 全量里其余 31 个"SAXParseException"都是源已失效、被重定向到首页的 HTML 页面，现在健康报告里写"返回的是 HTML 页面，不是 RSS/Atom"，不再是看不懂的 SAX 异常；只有 1 个源（0x27.me）是 XML 里有 git 冲突标记，属于源本身坏了
 - 非法控制字符：本次全量没有遇到；feedparser 宽松模式本来就能解析出条目，只是会把控制字符留在标题里，现在 `html_to_text` 会把它们清掉
 - 另有 5 个公众号/博客 feed 解压后超过 5MB（带全文），上限调到 20MB；单篇只保留摘要前 400 字，不保留全文，避免 1600 个源同时驻留内存
+
+### 2026-12-27 合并者：Actions 全量运行（main 40606f4，票 02 + 06 合入后）
+
+- 运行：workflow_dispatch（ref=main）→ run 51989924217，**success**；Python 3.12.16、ubuntu runner、48 线程，配置与沙箱相同
+- **耗时**：整个运行 8 分 0 秒（18:28:31→18:36:31 UTC）；「抓取」步骤 7 分 42 秒，程序自报 `seconds: 462`（抓取阶段 461 秒），约为沙箱（226 秒）的 2 倍，离 `timeout-minutes: 45` 还有很大余量
+- 源数量与沙箱一致：5 个合集去重后 **1600 个源**（CustomRSS 6、CyberSecurityRSS 1224、Chinese-Security-RSS 166、awesome-security-feed 204（排除分组 35）、wechat2rss 0）
+- **成功 1290，失败 310**：ConnectionError 97、HTTP 403 44、HTTP 404 35、HTTP 521 34、返回 HTML 页面 27、ConnectTimeout 20、SSLError 19、ReadTimeout 9、HTTP 429 4、XML/内容错误 3、HTTP 530/402 各 3、其他 HTTP 状态和超时 12。和沙箱相比 403 多了一倍（23→44）、出现 429，应该是部分站点拦截了数据中心 IP
+- **FreeBuf 在 Actions 上失败**：返回 `HTTP 405 Not Allowed`（沙箱里靠 TLS 1.2 重试能拿到）。看起来阿里云 WAF 直接拦截了 GitHub Actions 的出口 IP，跟 TLS 指纹无关；代码层面暂时没有办法，先记录
+- **当天篇数**：本次新增 564 篇，2026-12-27 当天合计 **604 篇**（另外 40 篇来自票 01 之前两次只跑 CustomRSS 的运行）
+  - 本次新增按类：综合 188（33.3%）、云与 AI 安全 118、威胁情报 74、漏洞与利用 63、二进制 36、移动与 IoT 30、Web 28、红队 27
+  - 当天合计按类：综合 201（33.3%）、云与 AI 安全 124、威胁情报 80、漏洞与利用 73、二进制 36、移动与 IoT 31、Web 31、红队 28；按合集：CyberSecurityRSS 501、awesome 58、CustomRSS 40、Chinese-Security-RSS 5
+  - 🔥 45 篇（CVE-2026- 26、RCE 4、远程代码执行 4、zero-day 3、供应链 2、0day 2、CVE-2025- 1、在野 1、supply chain 1，还有 1 篇是票 01 旧规则 `CVE-202*` 标的）；缺日期 119 篇
+- **data 分支新提交**：`e5034e2`（github-actions[bot]，"data: 2026-12-27 02:36 每日抓取"，父提交 3818025），改了 6 个文件：docs/day/2026-12-27.html、docs/feed/2026-12-27.json、docs/health.json、docs/index.html、docs/index.json、state/seen.tsv（+582 行）
+- **Pages**：`GET /repos/kangqf/keed/pages` 返回 200，status=built，source=data:/docs，build_type=legacy，html_url=http://kangqingfei.cn/keed/（说明用户已经开启了 Pages）。https://kangqingfei.cn/keed/index.json 和 /keed/day/2026-12-27.html 都是 200（经过 Cloudflare，`cf-cache-status: DYNAMIC`），内容就是本次运行的结果（days=[{2026-12-27, 604}]，标题 "keed 2026-12-27"）
