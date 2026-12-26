@@ -93,17 +93,19 @@ def read_json(path: Path):
 
 
 class FakeImages:
-    """图片下载的假实现，签名同 crawler.fetch.http_get_image：(url, cfg, headers) → (Content-Type, 原始字节)。
-    记录每次请求的 URL 和请求头；未登记的 URL 抛出与 requests 相同类型的 HTTPError（真实实现 raise_for_status）。"""
+    """图片下载的假实现，签名同 crawler.fetch.http_get_image：(url, cfg, headers, max_bytes) → (Content-Type, 原始字节)。
+    记录每次请求的 URL、请求头和 max_bytes；未登记的 URL 抛出与 requests 相同类型的 HTTPError（真实实现 raise_for_status）。"""
 
     def __init__(self, routes: dict[str, tuple[str, bytes]] | None = None):
         self.routes = dict(routes or {})
         self.calls: list[tuple[str, dict]] = []
+        self.max_bytes: list[int] = []
 
-    def __call__(self, url: str, cfg: dict, headers: dict) -> tuple[str, bytes]:
+    def __call__(self, url: str, cfg: dict, headers: dict, max_bytes: int) -> tuple[str, bytes]:
         import requests
 
         self.calls.append((url, dict(headers)))
+        self.max_bytes.append(max_bytes)
         if url not in self.routes:
             resp = requests.Response()
             resp.status_code, resp.url, resp.reason = 404, url, "Not Found"

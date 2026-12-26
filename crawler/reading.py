@@ -25,9 +25,10 @@ from urllib.parse import urlsplit
 
 import requests
 
-from .fetch import Getter, ImageGetter, http_get, http_get_image, http_get_page, parse_feed
+from .fetch import IMAGE_MAX_BYTES, Getter, ImageGetter, http_get, http_get_image, http_get_page, parse_feed
 from .images import ImageError, to_png
-from .paras import ImageRef, html_to_paras, is_tiny
+from .paras import (IMAGE_MAX_COUNT, IMG, IMG_MARK, TOO_MANY_IMAGES, ImageRef, html_to_paras, img_placeholder,
+                    is_tiny)
 from .site import SCHEMA_VERSION, dump_json, html_page, load_json
 from .util import clip, html_to_text, make_id, normalize_url, now_local, tz
 
@@ -291,7 +292,8 @@ def _mark(data_dir: Path, cfg: dict, iss: dict, gh, getter: Getter, page_getter:
         meta = {k: item.get(k, "") for k in ("title", "source", "time", "url", "abstract")}
     else:  # 列表里没有：用 issue 正文里的地址和网页元数据
         meta = {"title": page_meta.get("title", ""), "source": page_meta.get("source", ""),
-                "time": page_meta.get("time", ""), "url": body_url, "abstract": clip(paras[0], 160)}
+                "time": page_meta.get("time", ""), "url": body_url,
+                "abstract": clip(next((p for p in paras if isinstance(p, str)), ""), 160)}
     if meta["title"] and paras[0] == f"■ {meta['title']}":  # 正文开头重复的大标题
         paras = paras[1:] or paras
     paras, images, img_report = _save_images(paras, docs / "a" / aid, meta["url"], cfg, image_getter)
@@ -309,9 +311,6 @@ def _mark(data_dir: Path, cfg: dict, iss: dict, gh, getter: Getter, page_getter:
                        "关闭这个 issue 即视为读完，文章会从待读列表移除（全文保留）。")
 
 
-IMAGE_MAX_BYTES = 5 * 1024 * 1024
-IMAGE_MAX_COUNT = 20
-TOO_MANY_IMAGES = f"（图片过多，每篇最多保存 {IMAGE_MAX_COUNT} 张，后面的图片见原文）"
 WECHAT_REFERER = "https://mp.weixin.qq.com/"
 _WECHAT_IMG_HOSTS = ("qpic.cn", "qlogo.cn")   # mmbiz.qpic.cn、mmecoa.qpic.cn、wx.qlogo.cn 等
 
@@ -328,7 +327,7 @@ def _image_headers(url: str, article_url: str) -> dict:
 def _fetch_image(url: str, article_url: str, cfg: dict, image_getter: ImageGetter):
     """下载并转换一张图。返回 ("ok", (png, w, h)) / ("skip", None) / ("fail", 原因)。"""
     try:
-        ctype, raw = image_getter(url, cfg, _image_headers(url, article_url))
+        ctype, raw = image_getter(url, cfg, _image_headers(url, article_url), IMAGE_MAX_BYTES)
     except requests.HTTPError as e:
         code = getattr(getattr(e, "response", None), "status_code", None)
         return "fail", f"HTTP {code}" if code else clip(str(e).split(" for url")[0], 80)
@@ -340,7 +339,7 @@ def _fetch_image(url: str, article_url: str, cfg: dict, image_getter: ImageGette
     if not ctype.startswith("image/"):
         return "fail", f"Content-Type 不是图片（{clip(ctype, 40) or '空'}）"
     if len(raw) > IMAGE_MAX_BYTES:
-        return "fail", "原图超过 5MB"
+        return "fail", f"原图超过 {IMAGE_MAX_BYTES // (1024 * 1024)}MB"
     try:
         data, w, h = to_png(raw)
     except ImageError as e:
@@ -350,7 +349,7 @@ def _fetch_image(url: str, article_url: str, cfg: dict, image_getter: ImageGette
     return "ok", (data, w, h)
 
 
-def _save_images(paras: list[str], img_dir: Path, article_url: str, cfg: dict, image_getter: ImageGetter):
+def _save_images(paras: "list[str | ImageRef]", img_dir: Path, article_url: str, cfg: dict, image_getter: ImageGetter):
     """按出现顺序下载图片段落（ImageRef），转成灰度 PNG 存到 img_dir/<N>.png。
     成功的段落换成 `[图:N WxH]`（N 按成功的顺序从 1 编号），失败的保留 `[图]`，跳过的（SVG、小图）删掉。
     每篇最多保存 IMAGE_MAX_COUNT 张。返回 (段落, images, {"failed": 失败原因列表, "overflow": 超出上限的张数})。"""
@@ -363,7 +362,7 @@ def _save_images(paras: list[str], img_dir: Path, article_url: str, cfg: dict, i
             out.append(p)
             continue
         if len(images) >= IMAGE_MAX_COUNT:   # 超出上限：不下载，保留 [图]，第一张后面说明一次
-            out.append(str(p))
+            out.append(IMG)
             if not overflow:
                 out.append(TOO_MANY_IMAGES)
             overflow += 1
@@ -373,14 +372,14 @@ def _save_images(paras: list[str], img_dir: Path, article_url: str, cfg: dict, i
             continue
         if status == "fail":
             failed.append(res)
-            out.append(str(p))
+            out.append(IMG)
             continue
         data, w, h = res
         n = len(images) + 1
         img_dir.mkdir(parents=True, exist_ok=True)
         (img_dir / f"{n}.png").write_bytes(data)
         images.append({"n": n, "w": w, "h": h})
-        out.append(f"[图:{n} {w}x{h}]")
+        out.append(img_placeholder(n, w, h))
     return out, images, {"failed": failed, "overflow": overflow}
 
 
@@ -418,7 +417,7 @@ def _from_page(url: str, cfg: dict, page_getter: Getter) -> tuple[list[str], dic
     except Exception as e:  # noqa: BLE001
         return [], {}, clip(f"抓取失败（{type(e).__name__}: {e}）", 200)
     paras, meta = extract_page(raw, url)
-    if sum(len(p) for p in paras) < PAGE_MIN_CHARS:
+    if sum(len(p) for p in paras if isinstance(p, str)) < PAGE_MIN_CHARS:
         return [], {}, "网页里没有提取到正文（可能需要登录、被反爬拦截或正文由脚本加载）"
     return paras, meta, ""
 
@@ -497,9 +496,6 @@ def _fmt_iso(s: str, off: int) -> str:
 
 # ---------------------------------------------------------------- 精读网页
 
-_IMG_MARK = re.compile(r"^\[图:(\d+) (\d+)x(\d+)\]$")
-
-
 def _paras_html(paras: list[str], aid: str = "") -> str:
     out: list[str] = []
     code: list[str] = []
@@ -516,9 +512,9 @@ def _paras_html(paras: list[str], aid: str = "") -> str:
             out.append(f'<p class="li">• {html.escape(p[2:])}</p>')
         elif p.startswith("> "):
             out.append(f"<blockquote>{html.escape(p[2:])}</blockquote>")
-        elif p == "[图]":
-            out.append('<p class="sub">[图]</p>')
-        elif aid and (m := _IMG_MARK.match(p)):
+        elif p == IMG:
+            out.append(f'<p class="sub">{IMG}</p>')
+        elif aid and (m := IMG_MARK.match(p)):
             n, w, h = m.groups()
             out.append(f'<p><img src="a/{aid}/{n}.png" width="{w}" height="{h}" alt="图 {n}" loading="lazy" '
                        'style="max-width:100%;height:auto"></p>')

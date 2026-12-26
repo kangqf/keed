@@ -10,14 +10,12 @@ import re
 
 from PIL import Image
 
+from crawler.paras import IMG_MARK as IMG_RE
 from crawler.reading import handle_issue
 
 from conftest import FakeHTTP, FakeImages, bj, make_image, read_json
 from test_fulltext import LEAD, LEAD_P
 from test_reading import POST, FakeGitHub, crawl, issue
-
-IMG_RE = re.compile(r"^\[图:(\d+) (\d+)x(\d+)\]$")
-
 
 def run(env, body_html: str, images: FakeImages, link: str = POST):
     """把 body_html 作为 feed 全文走一遍精读流程；返回 (docs, aid, 全文 JSON, gh)。"""
@@ -198,6 +196,16 @@ def test_svg_icons_and_thin_lines_are_skipped_but_data_uri_only_images_keep_plac
     assert "图片保存 2 张、失败 0 张" in gh.comments[-1][1]
 
 
+def test_image_inside_blockquote_is_saved_without_quote_prefix(env):
+    site = "https://blog-a.example.com/"
+    images = FakeImages({site + "q.png": ("image/png", make_image(300, 200))})
+
+    docs, aid, art, gh = run(env, f'<blockquote><p>引用一段。</p><img src="{site}q.png"><img src="{site}x.png">'
+                                  "</blockquote>", images)
+
+    assert art["paras"][1:] == ["> 引用一段。", "[图:1 300x200]", "[图]"]
+
+
 def test_non_image_content_type_and_originals_over_5mb_keep_plain_placeholder(env):
     site = "https://blog-a.example.com"
     big = make_image(300, 200, fmt="BMP")
@@ -214,6 +222,8 @@ def test_non_image_content_type_and_originals_over_5mb_keep_plain_placeholder(en
 
     assert art["paras"][1:] == ["[图]", "[图]", "[图:1 300x200]", "[图]"]
     assert art["images"] == [{"n": 1, "w": 300, "h": 200}]
+    assert set(images.max_bytes) == {5 * 1024 * 1024}          # 下载时就告诉下载函数上限（读到超出就停）
+    assert "原图超过 5MB" in gh.comments[-1][1]
 
 
 def test_wechat_images_are_requested_with_wechat_referer_others_with_article_address(env):
@@ -340,7 +350,7 @@ def test_real_image_download_gives_up_after_read_timeout():
     t0 = time.monotonic()
     try:
         with pytest.raises(requests.Timeout):
-            http_get_image(f"http://127.0.0.1:{srv.getsockname()[1]}/a.png", cfg, {})
+            http_get_image(f"http://127.0.0.1:{srv.getsockname()[1]}/a.png", cfg, {}, 5 * 1024 * 1024)
     finally:
         srv.close()
     assert time.monotonic() - t0 < 4

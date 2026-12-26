@@ -103,10 +103,11 @@ def http_get_page(url: str, cfg: dict) -> bytes:
 
 
 IMAGE_ACCEPT = "image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8"
-ImageGetter = Callable[[str, dict, dict], "tuple[str, bytes]"]
+IMAGE_MAX_BYTES = 5 * 1024 * 1024      # 原图上限：超过的不转换（精读调用 http_get_image 时显式传入）
+ImageGetter = Callable[[str, dict, dict, int], "tuple[str, bytes]"]
 
 
-def http_get_image(url: str, cfg: dict, headers: dict, max_bytes: int = 5 * 1024 * 1024) -> tuple[str, bytes]:
+def http_get_image(url: str, cfg: dict, headers: dict, max_bytes: int) -> tuple[str, bytes]:
     """下载一张图片（精读用）。返回 (Content-Type, 原始字节)；HTTP 错误抛 requests.HTTPError。
 
     连接/读取超时用 cfg.fetch 里的设置，总时长不超过 total_timeout。最多读 max_bytes + 1 字节就停：
