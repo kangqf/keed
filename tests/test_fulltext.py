@@ -122,3 +122,90 @@ def test_feed_without_fulltext_falls_back_to_original_page(env):
     assert [it["id"] for it in read_json(data / "docs" / "reading.json")["items"]] == [aid]
     assert gh.titles == [(42, f"read: {aid} Fuzzing the kernel network stack")]
     assert len(gh.comments) == 1 and "原网页" in gh.comments[0][1] and "✅" in gh.comments[0][1]
+
+
+WX_FEED = "https://wechat2rss.example.com/feed/abc.xml"
+WX_POST = "https://mp.weixin.qq.com/s/AbCdEfGhIjKlMnOp"
+
+
+def test_wechat_article_without_feed_fulltext_skips_original_page_and_comments_why(env):
+    cfg, data, set_feeds = env
+    set_feeds([("", "某安全公众号", WX_FEED)])
+    from test_reading import rss_full
+    from crawler.daily import run_daily
+    http = FakeHTTP({WX_FEED: rss_full("某安全公众号", [{
+        "title": "某 OA 前台 RCE 分析", "link": WX_POST, "pub": bj(2026, 12, 27, 20, 0),
+        "desc": "本文分析某 OA 前台远程代码执行漏洞。", "content": "<p>本文分析某 OA 前台远程代码执行漏洞。</p>"}])})
+    run_daily(data, cfg, getter=http, now=bj(2026, 12, 28, 7, 30))
+    aid = read_json(data / "docs" / "feed" / "2026-12-28.json")["items"][0]["id"]
+    gh = FakeGitHub([issue(42, f"read: {aid}")])
+    pages = FakeHTTP({WX_POST: blog_page(PAGE_ARTICLE)})   # 就算能抓到也不应该去抓
+
+    handle_issue(data, cfg, 42, gh=gh, getter=http, page_getter=pages, now=bj(2026, 12, 28, 10, 5))
+
+    assert pages.calls == []
+    assert not (data / "docs" / "a" / f"{aid}.json").exists()
+    assert read_json(data / "docs" / "reading.json")["items"] == []
+    assert gh.titles == []
+    assert len(gh.comments) == 1
+    body = gh.comments[0][1]
+    assert "只有摘要" in body and "微信文章不抓原网页" in body
+
+
+def test_failure_comment_explains_each_reason_and_how_to_retry_with_an_address(env):
+    cfg, data, http, items = crawl(env, [TEASER])
+    aid = items[0]["id"]
+    gh = FakeGitHub([issue(42, f"read: {aid}")])
+
+    handle_issue(data, cfg, 42, gh=gh, getter=http, page_getter=FakeHTTP(), now=bj(2026, 12, 28, 10, 5))
+
+    assert not (data / "docs" / "a" / f"{aid}.json").exists()
+    assert gh.issues[42]["state"] == "open" and gh.titles == []
+    assert len(gh.comments) == 1
+    body = gh.comments[0][1]
+    assert "只有摘要" in body                       # feed 那一步为什么不行
+    assert "404" in body                           # 原网页那一步为什么不行
+    assert "issue 的正文" in body and "重新打开" in body and "Run workflow" in body and "`42`" in body
+
+
+MIRROR = "https://mirror.example.org/2026/12/fuzzing-the-kernel.html"
+
+
+def test_after_failure_adding_an_address_to_the_body_and_reopening_succeeds(env):
+    cfg, data, http, items = crawl(env, [TEASER])
+    aid = items[0]["id"]
+    gh = FakeGitHub([issue(42, f"read: {aid}")])
+    pages = FakeHTTP()   # 原网页 404
+    handle_issue(data, cfg, 42, gh=gh, getter=http, page_getter=pages, now=bj(2026, 12, 28, 10, 5))
+    assert len(gh.comments) == 1 and "⚠️" in gh.comments[0][1]
+
+    # 用户在正文里补地址，关闭再重新打开（重新打开触发的是同一个入口）
+    gh.issues[42]["body"] = f"原文打不开，换这个：\r\n{MIRROR}\r\n"
+    pages.routes[MIRROR] = blog_page(PAGE_ARTICLE)
+    handle_issue(data, cfg, 42, gh=gh, getter=http, page_getter=pages, now=bj(2026, 12, 28, 10, 30))
+
+    art = read_json(data / "docs" / "a" / f"{aid}.json")
+    assert art["paras"][0] == BODY_1 and "[图]" in art["paras"]
+    assert art["title"] == "Fuzzing the kernel network stack" and art["url"] == POST   # 文章信息仍来自列表
+    assert pages.calls[-1] == MIRROR
+    assert [it["id"] for it in read_json(data / "docs" / "reading.json")["items"]] == [aid]
+    assert gh.titles == [(42, f"read: {aid} Fuzzing the kernel network stack")]
+    assert len(gh.comments) == 2
+    assert "✅" in gh.comments[1][1] and MIRROR in gh.comments[1][1]
+
+
+def test_article_missing_from_recent_lists_uses_address_in_issue_body(env):
+    cfg, data, http, items = crawl(env, [TEASER])
+    gh = FakeGitHub([issue(43, "read: 0123456789ab", body=f"{MIRROR}")])
+    pages = FakeHTTP({MIRROR: blog_page(PAGE_ARTICLE, title="Old post about kernel fuzzing")})
+
+    handle_issue(data, cfg, 43, gh=gh, getter=http, page_getter=pages, now=bj(2026, 12, 28, 10, 5))
+
+    art = read_json(data / "docs" / "a" / "0123456789ab.json")
+    assert art["url"] == MIRROR
+    assert art["title"] == "Old post about kernel fuzzing"
+    assert art["source"] == "Blog A"
+    assert art["paras"][0] == BODY_1
+    assert [it["issue"] for it in read_json(data / "docs" / "reading.json")["items"]] == [43]
+    assert gh.titles == [(43, "read: 0123456789ab Old post about kernel fuzzing")]
+    assert len(gh.comments) == 1 and "✅" in gh.comments[0][1]
