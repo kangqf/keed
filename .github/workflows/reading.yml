@@ -1,24 +1,32 @@
 name: reading
 
-# 精读：issue 打开 → 抓全文；打开 / 关闭 / 重新打开 → 重建待读列表；手动触发 → 只重建待读列表
+# 精读：issue 打开 → 抓全文；打开 / 关闭 / 重新打开 → 重建待读列表
+# 手动触发：填 issue 编号 → 重试这个 issue（例如在正文里补了地址之后）；不填 → 只重建待读列表
 on:
   issues:
     types: [opened, closed, reopened]
   workflow_dispatch:
+    inputs:
+      issue:
+        description: "issue 编号（可选：补地址后重试；不填只重建待读列表）"
+        required: false
+        type: string
 
 permissions:
   contents: write
   issues: write
 
-# 与每日抓取共用写 data 分支的并发组，排队执行、不并行
+# 每个 issue 一个并发组，不和每日抓取、也不和别的 issue 共用：
+# GitHub 的并发组里最多只保留一个排队的运行，新的会把旧的取消掉，共用一个组时连开几个 issue 会丢。
+# 同时写 data 分支的一致性由 Python 里的“拉取 → rebase → 重新生成待读列表 → 提交 → 推送”重试循环保证。
 concurrency:
-  group: keed-data
+  group: keed-reading-${{ github.event.issue.number || inputs.issue || 'rebuild' }}
   cancel-in-progress: false
 
 jobs:
   reading:
     # 只处理 owner 开的 read: issue（Python 里还会再检查一次）。
-    # 注意：不在任何 run 脚本里插入 issue 标题、正文、评论；只通过环境变量传 issue 编号。
+    # 注意：不在任何 run 脚本里插入 issue 标题、正文、评论、手动输入；只通过环境变量传 issue 编号。
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.issue.user.login == 'kangqf' && startsWith(github.event.issue.title, 'read:'))
@@ -45,39 +53,22 @@ jobs:
       - name: 安装依赖
         run: pip install -r requirements.txt
 
-      - name: 处理精读 issue
-        if: github.event_name == 'issues'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
-        run: python -m crawler mark --data data --issue "$ISSUE_NUMBER"
-
-      - name: 重建待读列表
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python -m crawler reading --data data
-
-      - name: 提交并推送 data 分支
+      - name: 配置提交身份
         working-directory: data
-        env:
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if git diff --cached --quiet; then
-            echo "没有变化"
-            exit 0
-          fi
-          if [ -n "$ISSUE_NUMBER" ]; then
-            msg="data: 精读 #$ISSUE_NUMBER"
-          else
-            msg="data: 重建待读列表"
-          fi
-          git commit -q -m "$msg"
-          for i in 1 2 3; do
-            git pull --rebase -q origin data && git push -q origin HEAD:data && exit 0
-            sleep $((i * 5))
-          done
-          exit 1
+
+      # 下面两步都会自己提交并推送 data 分支（失败时拉取、rebase、重新生成后重试，最多 5 次）
+      - name: 处理精读 issue
+        if: github.event_name == 'issues' || inputs.issue != ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue }}
+        run: python -m crawler mark --data data --issue "$ISSUE_NUMBER" --push
+
+      - name: 重建待读列表
+        if: github.event_name == 'workflow_dispatch' && inputs.issue == ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python -m crawler reading --data data --push

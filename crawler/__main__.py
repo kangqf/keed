@@ -2,8 +2,8 @@
 
     python -m crawler daily --data <data 分支检出目录>
     python -m crawler refresh-opml
-    python -m crawler mark --data <dir> --issue <N>      # 精读：抓全文
-    python -m crawler reading --data <dir>               # 重建 reading.json
+    python -m crawler mark --data <dir> --issue <N> [--push]   # 精读：抓全文（--push：提交并推送 data 分支）
+    python -m crawler reading --data <dir> [--push]            # 重建 reading.json
 """
 from __future__ import annotations
 
@@ -25,8 +25,10 @@ def main(argv=None) -> int:
     m = sub.add_parser("mark", help="处理精读 issue")
     m.add_argument("--data", required=True)
     m.add_argument("--issue", type=int, required=True)
+    m.add_argument("--push", action="store_true", help="处理完提交并推送 data 分支（带重试）")
     r = sub.add_parser("reading", help="重建 reading.json")
     r.add_argument("--data", required=True)
+    r.add_argument("--push", action="store_true", help="重建后提交并推送 data 分支（带重试）")
     args = ap.parse_args(argv)
     cfg = load_config(args.config)
 
@@ -38,11 +40,15 @@ def main(argv=None) -> int:
         from .opml_refresh import refresh
         return refresh(cfg, args.summary)
     if args.cmd == "mark":
-        from .reading import handle_issue
-        return handle_issue(Path(args.data), cfg, args.issue)
+        from .reading import GitRepo, handle_issue
+        repo = GitRepo(Path(args.data)) if args.push else None
+        return handle_issue(Path(args.data), cfg, args.issue, repo=repo)
     if args.cmd == "reading":
-        from .reading import rebuild_reading
-        rebuild_reading(Path(args.data), cfg)
+        from .reading import GitHubClient, GitRepo, publish, rebuild_reading
+        gh = GitHubClient.from_env(cfg["repo"])
+        rebuild_reading(Path(args.data), cfg, gh=gh)
+        if args.push:
+            publish(Path(args.data), cfg, gh, GitRepo(Path(args.data)), "data: 重建待读列表")
         return 0
     return 1
 

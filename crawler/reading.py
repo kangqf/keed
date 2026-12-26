@@ -1,12 +1,13 @@
 """精读处理：issue → 全文 JSON（docs/a/<id>.json）→ 待读列表（docs/reading.json / reading.html）。
 
 入口：
-    handle_issue(data_dir, cfg, number, gh=..., getter=...)   # issues 事件（opened / closed / reopened）
+    handle_issue(data_dir, cfg, number, gh=..., getter=..., page_getter=..., repo=...)
+        # issues 事件（opened / closed / reopened）或手动重试；repo 不为空时推送 data 分支（publish）
     rebuild_reading(data_dir, cfg, gh=...)                    # 只重建待读列表（workflow_dispatch）
 
 只处理 owner 创建、标题以 `read:` 开头的 issue（工作流 if 条件里也检查一次）。
-全文来源（票 06）：文章所在 feed 自带的 content:encoded（纯文本超过 500 字才用）；
-没有时用摘要兜底并在评论里说明。原网页回退、补地址重试属于票 07。
+全文来源：文章所在 feed 自带的 content:encoded（纯文本超过 500 字才用）→ issue 正文里补的地址 →
+文章原网页（trafilatura 提取；微信域名跳过）→ 都失败时在 issue 下回复原因和补地址重试的方法，issue 保持打开。
 """
 from __future__ import annotations
 

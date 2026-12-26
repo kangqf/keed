@@ -78,7 +78,7 @@ Status: ready-for-agent
 - 单仓库 `kangqf/keed`，公开，采用 MIT 许可。阅读器部分保留上游的 MIT 许可和第三方声明（FBInk 为 GPL-3.0）。
 - 四个模块：抓取端（Python，GitHub Actions 运行）、精读处理（Python，与抓取端共用代码，由 issue 事件触发）、推送端（Python，只用标准库，macOS launchd 运行）、阅读器（C，用 git subtree --squash 引入 koukanana/kindle-news-reader）。
 - 代码放在 main 分支。数据和去重状态放在普通的 data 分支（保留正常历史，不强推）。Pages 从 data 分支的 docs 目录发布。因为站点挂在用户站点 kangqf.github.io 的自定义域名 kangqingfei.cn 下面，所以访问路径是 `/keed/`，不需要改 DNS（Cloudflare 代理保持不变）。
-- 所有写 data 分支的工作流共用一个并发组，排队执行，不并行。提交前先拉取 data 分支最新版本并 rebase。
+- 每日抓取之间共用一个并发组，排队执行。精读按 issue 编号各用一个并发组（GitHub 的并发组里最多只保留一个排队的运行，新的会取消旧的，不能让多个 issue 共用一个组）。写 data 分支时先拉取最新版本并 rebase；精读运行在 rebase 后的内容上重新生成待读列表再提交推送，推送被拒绝就重来（最多 5 次）。
 - 工作流里不在 shell 中插入 issue 标题、正文、评论等事件文本。只传 issue 编号，作者检查写在工作流的条件里，Python 通过 API 读取 issue 内容。
 
 **抓取端**
