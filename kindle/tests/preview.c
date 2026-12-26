@@ -3,6 +3,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "app.h"
+#include "keed_cache.h"
 #include "util.h"
 
 #include <limits.h>
@@ -38,10 +39,57 @@ typedef struct {
     int no_cache_seen;         /* 请求头里是否出现过 Cache-Control: no-cache */
     int n_keed_list;           /* keed 待读列表请求次数 */
     int n_keed_article;        /* keed 全文请求次数 */
-    int keed_article_404;      /* 非 0 时全文请求返回 HTTP 404（模拟全文缺失） */
+    /* 待读列表回放：0 = 样本 reading.json（第一次进入）；
+     * 1 = 第二次进入：新增 0a1b2c3d4e5f、移除 cf2293cd6388；
+     * 2 = 在 1 的基础上再加一篇 e1e2e3e4e5e6（站点上还没有全文，回 404） */
+    int keed_list_variant;
+    int keed_list_version;     /* 非 0 时把待读列表的 "v":1 换成 "v":N（模拟数据格式升级） */
+    char keed_ids[512];        /* 依次请求过的全文 id，逗号结尾 */
     char last_keed_list_url[512];
     char last_keed_article_url[512];
 } FakeCtx;
+
+/* 第二次进入时待读列表里新增的一篇：列表与全文的字段形状照抄跨端样本（tests/fixtures/reading） */
+#define KEED_NEW_ID "0a1b2c3d4e5f"
+#define KEED_NEW_TITLE "某路由器预授权 RCE 复现"
+#define KEED_NOFULL_ID "e1e2e3e4e5e6"
+static const char KEED_NEW_ITEM[] =
+    "{\"id\":\"" KEED_NEW_ID "\",\"title\":\"" KEED_NEW_TITLE "\",\"source\":\"安全客博客\","
+    "\"time\":\"12-29 07:40\",\"url\":\"https://sec-cn.example.com/post/2048\",\"issue\":44,"
+    "\"marked\":\"12-29 08:00\"}";
+static const char KEED_NOFULL_ITEM[] =
+    "{\"id\":\"" KEED_NOFULL_ID "\",\"title\":\"全文还没生成的一篇\",\"source\":\"Blog A\","
+    "\"time\":\"12-29 08:20\",\"url\":\"https://blog-a.example.com/p/pending\",\"issue\":45,"
+    "\"marked\":\"12-29 08:30\"}";
+static const char KEED_KEEP_ITEMS[] =
+    "{\"id\":\"ce9ff8e08369\",\"title\":\"Weekly security news roundup\",\"source\":\"Blog A\","
+    "\"time\":\"12-26 09:00\",\"url\":\"https://blog-a.example.com/p/weekly-52\",\"issue\":43,"
+    "\"marked\":\"12-28 11:30\"},"
+    "{\"id\":\"f0526f8c2085\",\"title\":\"某 OA 前台反序列化漏洞分析\",\"source\":\"安全客博客\","
+    "\"time\":\"12-27 21:15\",\"url\":\"https://sec-cn.example.com/post/1024?utm_source=rss\","
+    "\"issue\":42,\"marked\":\"12-28 10:02\"}";
+static const char KEED_NEW_ARTICLE[] =
+    "{\"v\":1,\"id\":\"" KEED_NEW_ID "\",\"title\":\"" KEED_NEW_TITLE "\",\"source\":\"安全客博客\","
+    "\"time\":\"12-29 07:40\",\"url\":\"https://sec-cn.example.com/post/2048\","
+    "\"abstract\":\"诊断接口未登录即可命令注入。\","
+    "\"paras\":[\"漏洞位于管理界面的诊断接口，未登录即可触发命令注入。\",\"■ 复现\","
+    "\"    curl -d 'host=;id' http://192.168.1.1/diag\"]}";
+
+static char *keed_variant_list(int variant, size_t *len) {
+    Buf b;
+    buf_init(&b);
+    buf_puts(&b, "{\"v\":1,\"updated\":\"2026-12-29 08:40\",\"items\":[");
+    buf_puts(&b, KEED_NEW_ITEM);
+    buf_putc(&b, ',');
+    buf_puts(&b, KEED_KEEP_ITEMS);
+    if (variant >= 2) {
+        buf_putc(&b, ',');
+        buf_puts(&b, KEED_NOFULL_ITEM);
+    }
+    buf_puts(&b, "]}");
+    *len = b.len;
+    return buf_detach(&b);
+}
 
 typedef struct {
     const char *outdir;
@@ -58,7 +106,18 @@ typedef struct {
     int last_px, last_py, last_pw, last_ph; /* 最近一次局部刷新区域 */
     unsigned char *prev_px;   /* 上一帧画布，用于逐像素核对局部刷新区域外是否未变 */
     int prev_w, prev_h;
+    const App *app;           /* 记录每一帧呈现时的加载提示文字（不受 capture 开关影响） */
+    char modal_log[2048];     /* 依次出现过的加载提示，形如「同步 0/3|同步 1/3|」 */
 } PreviewCtx;
+
+static void log_modal(PreviewCtx *pc) {
+    if (!pc->app || pc->app->modal != 1 || !pc->app->modal_text) return;
+    size_t used = strlen(pc->modal_log), n = strlen(pc->app->modal_text);
+    if (used + n + 2 >= sizeof(pc->modal_log)) return;
+    memcpy(pc->modal_log + used, pc->app->modal_text, n);
+    pc->modal_log[used + n] = '|';
+    pc->modal_log[used + n + 1] = '\0';
+}
 
 static int g_pass = 0, g_fail = 0;
 
@@ -110,14 +169,46 @@ static int fake_fetch(void *vctx, const HttpRequest *req, FetchResp *resp) {
     if (strncmp(req->url, KEED_ROOT "/reading.json?", strlen(KEED_ROOT "/reading.json?")) == 0) {
         ctx->n_keed_list++;
         snprintf(ctx->last_keed_list_url, sizeof(ctx->last_keed_list_url), "%s", req->url);
-        name = "keed/reading.json";
+        size_t ll = 0;
+        char *list = ctx->keed_list_variant ? keed_variant_list(ctx->keed_list_variant, &ll)
+                                            : slurp(ctx->fixtures, "keed/reading.json", &ll);
+        if (list && ctx->keed_list_version) {
+            char vv[16];
+            snprintf(vv, sizeof(vv), "\"v\":%d", ctx->keed_list_version);
+            char *bumped = replace_once(list, "\"v\":1", vv, &ll);
+            free(list);
+            list = bumped;
+        }
+        if (!list) {
+            resp->error = xstrdup("夹具读取失败");
+            return -1;
+        }
+        resp->status = 200;
+        resp->body = list;
+        resp->len = ll;
+        return 0;
     } else if (strncmp(req->url, KEED_ROOT "/a/", strlen(KEED_ROOT "/a/")) == 0) {
         /* 全文：<站点根>/a/<id>.json → 夹具 keed/a/<id>.json；没有这篇或要求失败时与 Pages 一样回 404 */
         ctx->n_keed_article++;
         snprintf(ctx->last_keed_article_url, sizeof(ctx->last_keed_article_url), "%s", req->url);
-        snprintf(keed_name, sizeof(keed_name), "keed/a/%s", req->url + strlen(KEED_ROOT "/a/"));
+        const char *kfile = req->url + strlen(KEED_ROOT "/a/");
+        snprintf(keed_name, sizeof(keed_name), "keed/a/%s", kfile);
+        {
+            size_t used = strlen(ctx->keed_ids), idl = strcspn(kfile, ".");
+            if (used + idl + 2 < sizeof(ctx->keed_ids)) {
+                memcpy(ctx->keed_ids + used, kfile, idl);
+                ctx->keed_ids[used + idl] = ',';
+                ctx->keed_ids[used + idl + 1] = '\0';
+            }
+        }
         size_t kl = 0;
-        char *kdata = ctx->keed_article_404 ? NULL : slurp(ctx->fixtures, keed_name, &kl);
+        char *kdata = NULL;
+        if (strcmp(kfile, KEED_NEW_ID ".json") == 0) {
+            kdata = xstrdup(KEED_NEW_ARTICLE);
+            kl = strlen(kdata);
+        } else {
+            kdata = slurp(ctx->fixtures, keed_name, &kl);
+        }
         if (!kdata) {
             resp->status = 404;
             resp->body = xstrdup("<html><body>404 Not Found</body></html>");
@@ -247,11 +338,13 @@ static void present_hook(void *vctx, Canvas *c, int full) {
     PreviewCtx *pc = (PreviewCtx *)vctx;
     pc->last_full = full;
     if (full) pc->full_frames++;
+    log_modal(pc);
     record_frame(pc, c, full, 0, 0, 0, 0, 0);
 }
 
 static void present_partial_hook(void *vctx, Canvas *c, int x, int y, int w, int h) {
     PreviewCtx *pc = (PreviewCtx *)vctx;
+    log_modal(pc);
     record_frame(pc, c, 0, 1, x, y, w, h);
 }
 
@@ -588,6 +681,7 @@ int main(int argc, char **argv) {
 
     App app;
     app_init(&app, CANVAS_W, CANVAS_H, font, home, fake_fetch, &fake, hooks);
+    pc.app = &app;
     app_start(&app);
     CHECK(app.screen == SCREEN_HOME, "启动进入书架");
     CHECK(app.offline.n == 0, "初始无离线文章");
@@ -1140,9 +1234,24 @@ int main(int argc, char **argv) {
         CHECK(strcmp(sub, "安全资讯精读 · 点按同步待读列表") == 0, "keed 卡片未同步时不显示篇数");
         CHECK(fake.n_keed_list == 0, "书架不预取待读列表");
 
-        tap_u(&app, &pc, "keed_list", 300, HOME_CARD_CY(0));
+        pc.modal_log[0] = '\0';
+        tap_u(&app, &pc, "keed_sync", 300, HOME_CARD_CY(0));
         CHECK(app.screen == SCREEN_LIST && app.modal == 0, "keed 卡片进入待读列表");
         CHECK(fake.n_keed_list == 1, "进入时拉取 1 次待读列表");
+        CHECK(fake.n_keed_article == 3 &&
+                  strcmp(fake.keed_ids, "ce9ff8e08369,f0526f8c2085,cf2293cd6388,") == 0,
+              "第一次进入按列表顺序依次下载全部 3 篇全文");
+        CHECK(strstr(pc.modal_log, "同步 0/3|同步 1/3|同步 2/3|同步 3/3|") != NULL,
+              "加载提示依次显示「同步 0/3」→「同步 3/3」，每下载完一篇更新一次");
+        CHECK(keed_cache_has_article(home, "ce9ff8e08369") && keed_cache_has_article(home, "f0526f8c2085") &&
+                  keed_cache_has_article(home, "cf2293cd6388"),
+              "3 篇全文都进了本地缓存");
+        CHECK(keed_cache_count(home) == 3, "最新待读列表已保存到本地（3 篇）");
+        {
+            char off_dir[600];
+            snprintf(off_dir, sizeof(off_dir), "%s/offline/ce9ff8e08369.json", home);
+            CHECK(!file_exists(off_dir) && app.offline.n == 1, "keed 缓存不写进离线文章目录，离线文章仍是 1 篇");
+        }
         CHECK(strncmp(fake.last_keed_list_url, KEED_ROOT "/reading.json?_t=", strlen(KEED_ROOT "/reading.json?_t=")) == 0,
               "待读列表走默认站点根并带 _t 防缓存参数");
         CHECK(app.list_title && strcmp(app.list_title, "keed · 精读") == 0, "待读列表标题 keed · 精读");
@@ -1159,9 +1268,7 @@ int main(int argc, char **argv) {
 
         tap_u(&app, &pc, "keed_reader_1", 300, row_center_y(&app, 0));
         CHECK(app.screen == SCREEN_READER && app.reader_index == 0 && app.modal == 0, "点第 1 篇进入阅读页");
-        CHECK(fake.n_keed_article == 1 &&
-                  strcmp(fake.last_keed_article_url, KEED_ROOT "/a/ce9ff8e08369.json") == 0,
-              "打开时请求这篇的全文 JSON");
+        CHECK(fake.n_keed_article == 3, "打开文章直接读本地缓存，不再请求全文");
         CHECK(app.rdoc.title && strcmp(app.rdoc.title, "Weekly security news roundup") == 0, "阅读页标题");
         CHECK(app.rdoc.nparas == 7 &&
                   strcmp(app.rdoc.paras[0],
@@ -1193,9 +1300,7 @@ int main(int argc, char **argv) {
         CHECK(app.screen == SCREEN_READER && app.reader_index == 1 && app.rdoc.title &&
                   strcmp(app.rdoc.title, "某 OA 前台反序列化漏洞分析") == 0,
               "菜单「下一篇」切到第 2 篇");
-        CHECK(fake.n_keed_article == 2 &&
-                  strcmp(fake.last_keed_article_url, KEED_ROOT "/a/f0526f8c2085.json") == 0,
-              "下一篇请求第 2 篇全文");
+        CHECK(fake.n_keed_article == 3, "下一篇也读缓存");
         CHECK(app.nrpages >= 2 && app.reader_page == 0, "第 2 篇长文分多页、从第 1 页开始");
         tap_u(&app, &pc, "keed_reader_2_p2", 300, 420);
         CHECK(app.reader_page == 1 && app.reader_index == 1, "点按正文翻到下一页");
@@ -1247,27 +1352,114 @@ int main(int argc, char **argv) {
         app_keed_card_sub(&app, sub, sizeof(sub));
         CHECK(strcmp(sub, "待读 3 篇 · 安全资讯精读") == 0, "书架 keed 卡片显示待读 3 篇");
 
-        /* 全文请求失败：错误弹层，不崩溃，留在待读列表 */
+        /* 第二次进入：列表里多了 1 篇、少了 1 篇 → 只下载新增的那篇，删掉被移除的缓存 */
+        fake.keed_list_variant = 1;
+        pc.modal_log[0] = '\0';
+        fake.keed_ids[0] = '\0';
         pc.capture = 0;
-        tap_u(&app, &pc, "keed_list_again", 300, HOME_CARD_CY(0));
+        tap_u(&app, &pc, "keed_sync_again", 300, HOME_CARD_CY(0));
         CHECK(app.screen == SCREEN_LIST && fake.n_keed_list == 2, "重新进入会重新拉取待读列表");
-        fake.keed_article_404 = 1;
+        CHECK(fake.n_keed_article == 4 && strcmp(fake.keed_ids, KEED_NEW_ID ",") == 0,
+              "第二次进入只下载新增的 1 篇");
+        CHECK(strstr(pc.modal_log, "同步 0/1|同步 1/1|") != NULL, "第二次同步进度为「同步 1/1」");
+        CHECK(!keed_cache_has_article(home, "cf2293cd6388"), "列表里移除的文章，本地全文缓存被删除");
+        CHECK(keed_cache_has_article(home, KEED_NEW_ID) && keed_cache_has_article(home, "ce9ff8e08369") &&
+                  keed_cache_has_article(home, "f0526f8c2085"),
+              "新增的与仍在列表里的全文都在缓存里");
+        CHECK(app.items.n == 3 && strcmp(app.items.v[0].title, KEED_NEW_TITLE) == 0 &&
+                  strcmp(app.items.v[2].id, "f0526f8c2085") == 0,
+              "列表换成最新内容（新增在最前，被移除的不再出现）");
+        CHECK(keed_cache_count(home) == 3, "最新列表覆盖保存");
+        tap_u(&app, &pc, "keed_new_reader", 300, row_center_y(&app, 0));
+        CHECK(app.screen == SCREEN_READER && app.rdoc.title && strcmp(app.rdoc.title, KEED_NEW_TITLE) == 0 &&
+                  app.rdoc.nparas == 3 && fake.n_keed_article == 4,
+              "新增的一篇从缓存打开");
+        tap_u(&app, &pc, "keed_new_back", 80, 30);
+        tap_u(&app, &pc, "keed_new_home", 80, 30);
+        CHECK(app.screen == SCREEN_HOME, "回到书架");
+
+        /* 重启：书架卡片的篇数直接从缓存读，不联网 */
+        {
+            DisplayHooks noop;
+            memset(&noop, 0, sizeof(noop));
+            App boot;
+            int req_before = fake.requests;
+            app_init(&boot, CANVAS_W, CANVAS_H, font, home, fake_fetch, &fake, noop);
+            app_start(&boot);
+            app_keed_card_sub(&boot, sub, sizeof(sub));
+            CHECK(strcmp(sub, "待读 3 篇 · 安全资讯精读") == 0, "启动时书架 keed 卡片从缓存读出待读 3 篇");
+            CHECK(fake.requests == req_before, "启动读缓存篇数不发网络请求");
+            app_free(&boot);
+        }
+
+        /* 断网：显示缓存的列表，能打开缓存里的正文，书架卡片仍是缓存篇数 */
+        fake.fail_all = 1;
+        int art_before = fake.n_keed_article;
         pc.capture = 1;
-        tap_u(&app, &pc, "keed_article_404", 300, row_center_y(&app, 1));
+        tap_u(&app, &pc, "keed_offline_list", 300, HOME_CARD_CY(0));
+        CHECK(app.screen == SCREEN_LIST && app.modal == 0, "断网时仍进入待读列表（用缓存）");
+        CHECK(app.items.n == 3 && strcmp(app.items.v[0].title, KEED_NEW_TITLE) == 0 &&
+                  row_kind(&app, 0, "keed"),
+              "断网时显示上次同步的列表");
+        CHECK(app.toast && strstr(app.toast, "上次同步") != NULL, "断网时提示正在显示上次同步的列表");
+        tap_u(&app, &pc, "keed_offline_reader", 300, row_center_y(&app, 2));
+        CHECK(app.screen == SCREEN_READER && app.rdoc.title &&
+                  strcmp(app.rdoc.title, "某 OA 前台反序列化漏洞分析") == 0 && app.rdoc.nparas > 0,
+              "断网时能打开缓存里的正文");
+        CHECK(fake.n_keed_article == art_before, "断网打开正文没有走网络");
+        pc.capture = 0;
+        tap_u(&app, &pc, "keed_offline_back", 80, 30);
+        tap_u(&app, &pc, "keed_offline_home", 80, 30);
+        app_keed_card_sub(&app, sub, sizeof(sub));
+        CHECK(app.screen == SCREEN_HOME && strcmp(sub, "待读 3 篇 · 安全资讯精读") == 0,
+              "断网回到书架，卡片显示缓存中的 3 篇");
+        CHECK(keed_cache_count(home) == 3 && keed_cache_has_article(home, KEED_NEW_ID),
+              "断网不改动缓存");
+        fake.fail_all = 0;
+
+        /* 数据版本不兼容（v:2）：提示升级，不崩溃，不清空缓存 */
+        fake.keed_list_version = 2;
+        pc.capture = 1;
+        art_before = fake.n_keed_article;
+        tap_u(&app, &pc, "keed_version", 300, HOME_CARD_CY(0));
+        CHECK(app.modal == 2 && app.modal_text && strcmp(app.modal_text, "数据版本不兼容，请升级") == 0,
+              "待读列表 v:2 弹出「数据版本不兼容，请升级」");
+        CHECK(app.screen == SCREEN_HOME, "版本不兼容时留在书架");
+        CHECK(fake.n_keed_article == art_before, "版本不兼容时不下载全文");
+        CHECK(keed_cache_count(home) == 3 && keed_cache_has_article(home, KEED_NEW_ID) &&
+                  keed_cache_has_article(home, "ce9ff8e08369") && keed_cache_has_article(home, "f0526f8c2085"),
+              "版本不兼容时缓存的列表与全文原样保留");
+        pc.capture = 0;
+        tap_u(&app, &pc, "keed_version_close", 300, 450);
+        app_keed_card_sub(&app, sub, sizeof(sub));
+        CHECK(app.modal == 0 && app.screen == SCREEN_HOME && strcmp(sub, "待读 3 篇 · 安全资讯精读") == 0,
+              "关闭提示后书架正常，卡片篇数不变");
+        fake.keed_list_version = 0;
+
+        /* 站点上还没有全文的一篇：同步时跳过并提示，打开时再请求 → 404 弹层；断网 → 断网弹层 */
+        fake.keed_list_variant = 2;
+        fake.keed_ids[0] = '\0';
+        tap_u(&app, &pc, "keed_sync_nofull", 300, HOME_CARD_CY(0));
+        CHECK(app.screen == SCREEN_LIST && app.items.n == 4 && strcmp(fake.keed_ids, KEED_NOFULL_ID ",") == 0,
+              "同步时只尝试下载缺的那篇");
+        CHECK(!keed_cache_has_article(home, KEED_NOFULL_ID) && app.toast && strstr(app.toast, "1 篇") != NULL,
+              "下载失败的全文不进缓存，列表上提示 1 篇下载失败");
+        pc.capture = 1;
+        tap_u(&app, &pc, "keed_article_404", 300, row_center_y(&app, 3));
         CHECK(app.screen == SCREEN_LIST && app.modal == 2 && app.modal_text &&
                   strstr(app.modal_text, "HTTP 404") != NULL,
               "全文 404 显示错误弹层并留在列表");
         tap_u(&app, &pc, "keed_404_close", 300, 450);
-        CHECK(app.modal == 0 && app.screen == SCREEN_LIST && app.items.n == 3, "关闭弹层后列表仍在");
-        fake.keed_article_404 = 0;
+        CHECK(app.modal == 0 && app.screen == SCREEN_LIST && app.items.n == 4, "关闭弹层后列表仍在");
         fake.fail_all = 1;
         pc.capture = 0;
-        tap_u(&app, &pc, "keed_article_offline", 300, row_center_y(&app, 2));
+        tap_u(&app, &pc, "keed_article_offline", 300, row_center_y(&app, 3));
         CHECK(app.screen == SCREEN_LIST && app.modal == 2 && app.modal_text &&
                   strstr(app.modal_text, "模拟断网") != NULL,
               "全文请求断网显示错误弹层");
         tap_u(&app, &pc, "keed_offline_close", 300, 450);
         fake.fail_all = 0;
+        fake.keed_list_variant = 0;
         CHECK(app.modal == 0 && app.screen == SCREEN_LIST, "关闭断网弹层");
         tap_u(&app, &pc, "keed_home_after_errors", 80, 30);
         CHECK(app.screen == SCREEN_HOME, "错误后回到书架");
