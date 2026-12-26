@@ -11,7 +11,7 @@ issue 关闭或重新打开时，也重建待读列表。建立精读处理的�
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] 仓库里有 read 标签；📖 链接打开的 issue 页面已预先填好标题和标签
 - [ ] 非 owner 开的 issue、标题不是 `read:` 开头的 issue 都被忽略，工作流的 `if` 条件和 Python 里各检查一次

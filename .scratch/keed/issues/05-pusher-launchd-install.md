@@ -4,7 +4,7 @@
 
 **Blocked by:** 04
 
-**Status:** done（真机加载和 SeaTalk 实际显示留到 11 验收）
+**Status:** done
 
 - [x] `install` 生成的 plist 里，路径、Python 解释器、日志位置都正确；重复执行不会产生重复任务
 - [x] 有卸载命令，以及查看最近一次运行结果的方法

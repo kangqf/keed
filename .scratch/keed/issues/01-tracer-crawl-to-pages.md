@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] main 分支有抓取端代码、配置、MIT 许可和 README；data 分支存在，其中 docs 目录下有 `.nojekyll`
 - [ ] Pages 从 data 分支的 docs 目录发布，`https://kangqingfei.cn/keed/index.json` 和当天网页可以访问

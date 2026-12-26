@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] kindle 目录用 subtree 引入，以后可以用 `git subtree pull` 合入上游更新；README 写明合入的方法
 - [ ] 在沙箱或 Actions 上，`make test`（包括 ASan/UBSan 版本）和 `make preview` 都通过

@@ -7,7 +7,7 @@
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] 有测试覆盖每一种元素的转换，以及超长内容的截断
 - [x] feed 里没有全文时会回退到原网页，微信文章不抓原网页

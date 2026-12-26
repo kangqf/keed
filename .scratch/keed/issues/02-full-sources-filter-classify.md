@@ -11,7 +11,7 @@
 
 **Blocked by:** 01
 
-**Status:** in-review（分支 t/02-full-sources）
+**Status:** done
 
 - [x] 加载 5 个 OPML，按规范化 URL 去重，排除 Italiano 和 reddit 两组；源数量打印到日志
 - [x] 带 utm 参数和微信分享参数的同一篇文章算出相同的 ID；同一天内标题相同的文章只保留一篇

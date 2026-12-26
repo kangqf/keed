@@ -4,7 +4,7 @@
 
 **Blocked by:** 08, 06
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] 新增一种数据源和一种条目类型（keed）；打开 keed 条目时不经过 HTML 清洗
 - [x] 书架布局正确：卡片、原有 4 个入口、离线文章区域都不重叠；预览帧 PNG 已经人工检查过
