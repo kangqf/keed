@@ -478,10 +478,12 @@ char *font_bold_sibling(const char *regular_path) {
         if (nn > 1) qsort(names, (size_t)nn, sizeof(char *), cmp_strp);
         for (int i = 0; i < nn; i++) {
             const char *nm = names[i];
-            char sep = nm[plen];
+            /* keed: 先确认前缀匹配（隐含 strlen(nm) >= plen）再读 nm[plen]，
+               否则比 plen 短的文件名（如 LICENSE）会越界读，ASan 报 heap-buffer-overflow */
             if (strcmp(nm, base) != 0 && has_font_ext(nm) && ci_strstr(nm, "bold") &&
                 ascii_starts_ci(nm, base, plen) &&
-                (sep == '-' || sep == '_' || sep == ' ' || sep == '.' || sep == '\0')) {
+                (nm[plen] == '-' || nm[plen] == '_' || nm[plen] == ' ' || nm[plen] == '.' ||
+                 nm[plen] == '\0')) {
                 found = path_join(dir, nm);
                 break;
             }
