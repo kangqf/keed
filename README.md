@@ -37,17 +37,11 @@
 
 推送端 `pusher/` 只用 Python 标准库（3.10+），在 Mac 上由 launchd 每 15 分钟运行一次 `python3 -m pusher run`（加载时也先运行一次），自己判断该不该发：周末和 9 点前不发，合并上次推送之后的日期，12 点后今天还没数据就提醒一次。
 
-**1. 写 env 文件** `~/.config/keed/keed.env`（webhook 只放这里，不进仓库、不进 plist）：
+**1. 写 env 文件** `~/.config/keed/keed.env`（webhook 只放这里，不进仓库、不进 plist）。模板只有一份，由 install 输出：在仓库根目录先执行一次 `python3 -m pusher install`，env 文件不存在或没有配置 webhook 时它不会安装，而是把模板打印到 stderr（模板定义在 `pusher/launchd.py` 的 `ENV_TEMPLATE`）。照着模板写好文件、把 `<token>` 换成真实值，然后：
 
 ```sh
-mkdir -p ~/.config/keed
-cat > ~/.config/keed/keed.env <<'ENV'
-KEED_SEATALK_WEBHOOK=https://openapi.seatalk.io/webhook/group/<token>
-KEED_SITE=https://kangqingfei.cn/keed
-KEED_REPO=kangqf/keed
-KEED_FORMAT=markdown
-KEED_PER_CAT=5
-ENV
+python3 -m pusher install 2>&1 | less   # 看模板
+mkdir -p ~/.config/keed                # 按模板写好 ~/.config/keed/keed.env
 chmod 600 ~/.config/keed/keed.env
 ```
 
@@ -70,7 +64,7 @@ python3 -m pusher status      # plist 是否存在、launchctl print 的关键�
 python3 -m pusher uninstall   # 卸载并删除 plist；env 文件、状态文件、日志保留
 ```
 
-install 会先检查 env 文件和 webhook，缺了就打印上面的模板并退出，不加载任务。重复 install 会先 `launchctl bootout` 旧任务再重新加载，不会产生重复任务。
+install 会先检查 env 文件和 webhook，缺了就打印 env 模板并退出，不加载任务。重复 install 会先 `launchctl bootout` 旧任务再重新加载，不会产生重复任务。
 
 **3. 文件位置**
 

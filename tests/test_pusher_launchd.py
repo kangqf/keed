@@ -139,6 +139,16 @@ def test_install_without_webhook_prints_template_and_loads_nothing(mac, capsys, 
         assert line in err
 
 
+def test_env_template_has_a_single_source():
+    """README 不再抄一份 env 模板，只说明由 install 输出（模板只定义在 launchd.ENV_TEMPLATE）。"""
+    from pusher.launchd import ENV_TEMPLATE
+
+    readme = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
+    for line in ENV_TEMPLATE.splitlines():
+        assert line not in readme, line
+    assert "python3 -m pusher install" in readme and "ENV_TEMPLATE" in readme
+
+
 def test_install_warns_when_env_file_readable_by_others(mac, capsys):
     mac.env_file.parent.mkdir(parents=True)
     mac.env_file.write_text(WEBHOOK_ENV, encoding="utf-8")
