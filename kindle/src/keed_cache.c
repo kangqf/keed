@@ -129,10 +129,7 @@ static void prune_image_dir(const char *dir, int drop_all) {
         const char *name = de->d_name;
         if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
         if (!drop_all && !has_suffix(name, ".tmp")) continue;
-        if (nd == cap) {
-            cap = cap ? cap * 2 : 8;
-            doomed = xrealloc(doomed, (size_t)cap * sizeof(char *));
-        }
+        doomed = xgrow(doomed, &cap, nd + 1, sizeof(char *), 8);
         doomed[nd++] = path_join(dir, name);
     }
     closedir(d);
@@ -161,10 +158,7 @@ int keed_cache_prune(const char *home, const ItemList *keep) {
         size_t n = strlen(name);
         char *full = path_join(dir, name);
         if (is_dir(full)) {
-            if (ndir == dcap) {
-                dcap = dcap ? dcap * 2 : 8;
-                dirs = xrealloc(dirs, (size_t)dcap * sizeof(char *));
-            }
+            dirs = xgrow(dirs, &dcap, ndir + 1, sizeof(char *), 8);
             dirs[ndir++] = full;
             continue;
         }
@@ -175,10 +169,7 @@ int keed_cache_prune(const char *home, const ItemList *keep) {
             free(full);
             continue;
         }
-        if (nd == cap) {
-            cap = cap ? cap * 2 : 8;
-            doomed = xrealloc(doomed, (size_t)cap * sizeof(char *));
-        }
+        doomed = xgrow(doomed, &cap, nd + 1, sizeof(char *), 8);
         doomed[nd++] = full;
     }
     closedir(d);
@@ -228,11 +219,11 @@ int keed_cache_has_image(const char *home, const char *id, int n) {
     return ok;
 }
 
-int keed_cache_save_image(const char *home, const char *id, int n, int w, int h, const char *data, size_t len) {
-    char *p = keed_cache_image_path(home, id, n);
+int keed_cache_save_image(const char *home, const char *id, const KeedImage *im, const char *data, size_t len) {
+    char *p = im ? keed_cache_image_path(home, id, im->n) : NULL;
     if (!p) return -1;
     int iw = 0, ih = 0;
-    if (keed_image_info((const unsigned char *)data, len, &iw, &ih) != 0 || iw != w || ih != h) {
+    if (keed_image_info((const unsigned char *)data, len, &iw, &ih) != 0 || iw != im->w || ih != im->h) {
         free(p);
         return -1;
     }

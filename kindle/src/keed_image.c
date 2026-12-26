@@ -158,11 +158,12 @@ void keed_image_blit(Canvas *c, int x, int y, int dw, int dh, const unsigned cha
             int sx1 = (int)((long long)(dx + 1) * sw / dw);
             if (sx1 <= sx0) sx1 = sx0 + 1;
             if (sx1 > sw) sx1 = sw;
-            unsigned long sum = 0, cnt = 0;
+            /* 64 位累加：PW3 上 unsigned long 只有 32 位，大图缩成很小时一个目标像素覆盖的源像素很多 */
+            unsigned long long sum = 0, cnt = 0;
             for (int sy = sy0; sy < sy1; sy++) {
                 const unsigned char *s = src + (size_t)sy * (size_t)sw;
                 for (int sx = sx0; sx < sx1; sx++) sum += s[sx];
-                cnt += (unsigned long)(sx1 - sx0);
+                cnt += (unsigned long long)(sx1 - sx0);
             }
             row[cx] = (unsigned char)(sum / cnt);
         }

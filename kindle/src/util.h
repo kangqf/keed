@@ -21,6 +21,8 @@ char *buf_detach(Buf *b);
 void *xmalloc(size_t n);
 void *xcalloc(size_t n, size_t sz);
 void *xrealloc(void *p, size_t n);
+/* keed: 动态数组扩容：容量 *cap 放不下 need 个元素时按 2 倍扩（空数组从 first 起），返回新指针并更新 *cap */
+void *xgrow(void *p, int *cap, int need, size_t elem, int first);
 char *xstrdup(const char *s);
 char *xstrndup(const char *s, size_t n);
 

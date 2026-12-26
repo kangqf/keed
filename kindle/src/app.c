@@ -297,7 +297,7 @@ static int download_keed_image(App *a, const char *id, const KeedImage *im) {
         free(err);
         return -1;
     }
-    int rc = keed_cache_save_image(a->home, id, im->n, im->w, im->h, resp.body, resp.len);
+    int rc = keed_cache_save_image(a->home, id, im, resp.body, resp.len);
     if (rc != 0) fprintf(stderr, "newsreader: 精读图片不是 %dx%d 的 PNG 或写入失败，丢弃 %s\n", im->w, im->h, req.url);
     fetch_resp_free(&resp);
     return rc;
@@ -326,10 +326,7 @@ static int keed_sync_images(App *a, int progress, const ItemList *list) {
         KeedImage miss[KEED_IMAGE_MAX];
         int nm = keed_cache_missing_images(a->home, list->v[i].id, miss, KEED_IMAGE_MAX);
         for (int k = 0; k < nm; k++) {
-            if (nw == cap) {
-                cap = cap ? cap * 2 : 8;
-                want = xrealloc(want, (size_t)cap * sizeof(Want));
-            }
+            want = xgrow(want, &cap, nw + 1, sizeof(Want), 8);
             want[nw].item = i;
             want[nw].im = miss[k];
             nw++;
