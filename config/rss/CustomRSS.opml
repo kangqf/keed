@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+<head><title>CustomRSS</title></head>
+<body>
+<!-- 在这里添加自己的订阅源，例如：
+<outline title="博客名" text="博客名" type="rss" xmlUrl="https://example.com/feed.xml" htmlUrl="https://example.com" />
+-->
+</body>
+</opml>

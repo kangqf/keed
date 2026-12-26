@@ -1,0 +1,151 @@
+"""站点数据输出（data 分支的 docs/ 目录，由 GitHub Pages 发布）。"""
+from __future__ import annotations
+
+import html
+import json
+from datetime import date, timedelta
+from pathlib import Path
+from urllib.parse import quote
+
+SCHEMA_VERSION = 1
+
+
+def rank_key(it: dict, long_chars: int):
+    """排序：highlight 优先 → 内容较长 → 发布时间新。pusher/ranking.py 有同样实现，改动需同步。"""
+    return (0 if it.get("hot") else 1, 0 if it.get("len", 0) >= long_chars else 1, -(it.get("ts") or 0))
+
+
+def mark_url(repo: str, item_id: str) -> str:
+    return f"https://github.com/{repo}/issues/new?labels=read&title=" + quote(f"read: {item_id}")
+
+
+def _dump(path: Path, obj) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    tmp.replace(path)
+
+
+def load_json(path: Path, default=None):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return default
+
+
+def write_day(docs: Path, day: str, new_items: list[dict], stats: dict, cfg: dict, updated: str) -> dict:
+    """写 docs/feed/<day>.json；同一天重跑时与已有内容合并（按 id 去重）。"""
+    path = docs / "feed" / f"{day}.json"
+    old = load_json(path, {}) or {}
+    items = {it["id"]: it for it in old.get("items", [])}
+    for it in new_items:
+        items.setdefault(it["id"], it)
+    merged = sorted(items.values(), key=lambda it: rank_key(it, cfg["long_content_chars"]))
+    old_stats = old.get("stats") or {}
+    st = dict(stats)
+    st["new"] = old_stats.get("new", 0) + stats.get("new", 0)
+    obj = {
+        "v": SCHEMA_VERSION,
+        "date": day,
+        "updated": updated,
+        "count": len(merged),
+        "stats": st,
+        "categories": [{"id": c["id"], "name": c["name"]} for c in cfg["categories"]],
+        "items": merged,
+    }
+    _dump(path, obj)
+    return obj
+
+
+def prune(docs: Path, today: date, keep_days: int) -> list[str]:
+    cutoff = (today - timedelta(days=keep_days)).isoformat()
+    removed = []
+    for sub, ext in (("feed", ".json"), ("day", ".html")):
+        d = docs / sub
+        if not d.exists():
+            continue
+        for p in d.glob(f"*{ext}"):
+            if p.stem < cutoff:
+                p.unlink()
+                removed.append(f"{sub}/{p.name}")
+    return removed
+
+
+def write_index(docs: Path, cfg: dict, updated: str) -> dict:
+    days = []
+    for p in sorted((docs / "feed").glob("*.json"), reverse=True):
+        obj = load_json(p, {}) or {}
+        days.append({"date": p.stem, "count": obj.get("count", 0)})
+    idx = {
+        "v": SCHEMA_VERSION,
+        "updated": updated,
+        "site": cfg.get("site_url", ""),
+        "repo": cfg.get("repo", ""),
+        "categories": [{"id": c["id"], "name": c["name"]} for c in cfg["categories"]],
+        "days": days,
+    }
+    _dump(docs / "index.json", idx)
+    (docs / ".nojekyll").write_text("", encoding="utf-8")
+    _write_index_html(docs, idx)
+    return idx
+
+
+_CSS = """
+:root{color-scheme:light dark;--fg:#1d1d1f;--sub:#6e6e73;--line:#e5e5ea;--bg:#fff;--acc:#0a66c2}
+@media(prefers-color-scheme:dark){:root{--fg:#f2f2f7;--sub:#a1a1a6;--line:#3a3a3c;--bg:#1c1c1e;--acc:#64a8ff}}
+body{margin:0 auto;max-width:860px;padding:16px;font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC",sans-serif;color:var(--fg);background:var(--bg)}
+a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+h1{font-size:22px;margin:8px 0 4px}h2{font-size:17px;margin:24px 0 6px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+.sub{color:var(--sub);font-size:13px}ul{list-style:none;padding:0;margin:0}
+li{padding:6px 0;border-bottom:1px dashed var(--line)}li .m{color:var(--sub);font-size:12px}
+.mark{margin-left:6px;font-size:13px}nav a{margin-right:10px}
+"""
+
+
+def _page(title: str, body: str) -> str:
+    return (f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width,initial-scale=1">'
+            f"<title>{html.escape(title)}</title><style>{_CSS}</style></head><body>{body}</body></html>")
+
+
+def write_day_html(docs: Path, day_obj: dict, cfg: dict) -> None:
+    repo = cfg.get("repo", "")
+    long_chars = cfg["long_content_chars"]
+    groups: dict[str, list[dict]] = {}
+    for it in day_obj["items"]:
+        groups.setdefault(it.get("category", "misc"), []).append(it)
+    parts = [
+        f'<nav class="sub"><a href="../index.html">← 全部日期</a></nav>',
+        f"<h1>keed 安全资讯 · {day_obj['date']}</h1>",
+        f'<div class="sub">共 {day_obj["count"]} 篇 · 更新于 {html.escape(day_obj["updated"])} · '
+        f"点 📖 标记精读（会打开 GitHub 新建 issue，提交即可）</div>",
+    ]
+    for c in day_obj["categories"]:
+        items = sorted(groups.get(c["id"], []), key=lambda it: rank_key(it, long_chars))
+        if not items:
+            continue
+        parts.append(f'<h2 id="{c["id"]}">{html.escape(c["name"])} <span class="sub">({len(items)})</span></h2><ul>')
+        for it in items:
+            fire = "🔥 " if it.get("hot") else ""
+            meta = " · ".join(x for x in (it.get("source", ""), it.get("time", "")) if x)
+            parts.append(
+                f'<li>{fire}<a href="{html.escape(it["url"])}" target="_blank" rel="noopener">'
+                f'{html.escape(it["title"])}</a>'
+                f'<a class="mark" href="{html.escape(mark_url(repo, it["id"]))}" target="_blank" title="标记精读">📖</a>'
+                f'<div class="m">{html.escape(meta)}</div></li>'
+            )
+        parts.append("</ul>")
+    path = docs / "day" / f"{day_obj['date']}.html"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_page(f"keed {day_obj['date']}", "".join(parts)), encoding="utf-8")
+
+
+def _write_index_html(docs: Path, idx: dict) -> None:
+    rows = "".join(
+        f'<li><a href="day/{d["date"]}.html">{d["date"]}</a> <span class="sub">{d["count"]} 篇</span></li>'
+        for d in idx["days"]
+    )
+    body = (f"<h1>keed 安全资讯</h1><div class=\"sub\">更新于 {html.escape(idx['updated'])} · "
+            f'<a href="reading.html">精读列表</a> · <a href="https://github.com/{idx["repo"]}">GitHub</a></div>'
+            f"<ul>{rows}</ul>")
+    (docs / "index.html").write_text(_page("keed 安全资讯", body), encoding="utf-8")

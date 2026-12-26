@@ -1,0 +1,104 @@
+# keed 配置：crawler（GitHub Actions）读取；pusher 只依赖站点数据，不读这个文件。
+
+site_url: https://kangqingfei.cn/keed
+repo: kangqf/keed
+owner: kangqf            # 只处理这个用户创建的精读 issue
+timezone_offset: 8       # 北京时间
+
+fetch:
+  window_hours: 72       # 只收这段时间内发布的文章（配合 seen 去重，漏跑可补）
+  max_per_feed: 10       # 单源单次最多收录篇数
+  workers: 48
+  connect_timeout: 8
+  read_timeout: 15
+  max_feed_bytes: 5000000
+
+retention:
+  feed_days: 30          # docs/feed、docs/day 保留天数
+  seen_days: 90          # state/seen.tsv 保留天数
+
+# 订阅源：file 为仓库内 OPML；url 为上游地址（refresh-opml 工作流用来更新本地副本）
+sources:
+  - name: CustomRSS
+    file: config/rss/CustomRSS.opml
+  - name: CyberSecurityRSS
+    file: config/rss/CyberSecurityRSS.opml
+    url: https://raw.githubusercontent.com/zer0yu/CyberSecurityRSS/master/CyberSecurityRSS.opml
+  - name: Chinese-Security-RSS
+    file: config/rss/Chinese-Security-RSS.opml
+    url: https://raw.githubusercontent.com/zhengjim/Chinese-Security-RSS/master/Chinese-Security-RSS.opml
+  - name: awesome-security-feed
+    file: config/rss/awesome-security-feed.opml
+    url: https://raw.githubusercontent.com/mrtouch93/awesome-security-feed/main/security_feeds.opml
+  - name: wechat2rss
+    file: config/rss/wechat2rss-sec.opml
+    url: https://wechat2rss.xlab.app/opml/sec.opml
+
+exclude_groups: [Italiano, reddit]   # 按 OPML 分组排除
+exclude_feeds: []                    # 按 feed URL（子串）排除
+
+# 标题含这些词直接丢弃
+exclude_keywords: [招聘, 招生, 开班, 报名, 双非, 倒计时, 圆满, 抽奖, 好礼, 福利, 领取, 火热, 热烈,
+                   欢迎, 美女, 喜报, 喜讯, 惊喜, 恭喜, 签约, 快乐, 颜值, 月薪, 年薪, 直播预告, 课程, 培训]
+
+# 命中即标 🔥 并在推送中置顶（大小写不敏感；英文词按单词边界匹配，末尾 * 表示前缀匹配）
+highlight: [0day, 0-day, zero-day, RCE, 在野, in the wild, 远程代码执行, 预授权, pre-auth,
+            供应链, supply chain, "CVE-202*"]
+
+long_content_chars: 300   # RSS 自带摘要/正文超过这个长度视为"正经文章"，排序加权
+
+categories:               # 顺序即推送顺序
+  - {id: vuln,    name: 漏洞与利用}
+  - {id: web,     name: Web 安全}
+  - {id: redteam, name: 红队与渗透}
+  - {id: binary,  name: 二进制与逆向}
+  - {id: mobile,  name: 移动与 IoT}
+  - {id: threat,  name: 威胁情报与恶意软件}
+  - {id: cloud,   name: 云与 AI 安全}
+  - {id: misc,    name: 综合}
+
+# 第一层：OPML 分组 → 分类；未列出或值为 auto 的分组走关键词规则
+group_map:
+  WebSecurity: web
+  Pwn: binary
+  Reverse: binary
+  RedTeam: redteam
+  MobileSecurity: mobile
+  WirelessSecurity: mobile
+  IoTSecurity: mobile
+  MachineLearning: cloud
+  Offensive Security: redteam
+  Pentest: redteam
+  Web Security: web
+  Malware: threat
+  CyberIntelligence: threat
+  Forensics: threat
+
+# 第二层：标题（其次摘要前 200 字）关键词规则，按顺序第一个命中生效，都不中 → misc
+keyword_rules:
+  - cat: threat
+    kw: [APT, 勒索, ransomware, malware, 恶意软件, 木马, trojan, 僵尸网络, botnet, 威胁情报, threat intel,
+         攻击组织, 黑产, 钓鱼, phishing, 后门, backdoor, 窃密, stealer, 挖矿, miner, 溯源, 应急响应, 取证, forensic]
+  - cat: vuln
+    kw: ["CVE-", 0day, 0-day, zero-day, 在野, in the wild, 漏洞预警, 漏洞通告, 安全公告, advisory,
+         patch tuesday, 补丁日, 远程代码执行, RCE]
+  - cat: mobile
+    kw: [Android, iOS, iPhone, APK, 小程序, 安卓, 鸿蒙, HarmonyOS, IoT, 物联网, 固件, firmware, 车联网,
+         汽车安全, 蓝牙, Bluetooth, 基带, baseband, 路由器, router, 智能设备, 无线, WiFi, Frida]
+  - cat: cloud
+    kw: [云安全, 云原生, cloud, Kubernetes, K8s, Docker, 容器, AWS, Azure, GCP, 阿里云, Serverless,
+         LLM, AI, 大模型, 人工智能, prompt injection, 提示词注入, 智能体, agent, MCP, GPT, Claude, 机器学习]
+  - cat: binary
+    kw: [逆向, reverse engineering, reversing, pwn, fuzz, fuzzing, 模糊测试, 二进制, binary, 内核, kernel,
+         堆溢出, heap overflow, 栈溢出, overflow, UAF, use-after-free, IDA, Ghidra, WinDbg, ROP, glibc, V8, 符号执行,
+         虚拟机保护, 脱壳, 加壳, CTF]
+  - cat: web
+    kw: [XSS, SQL注入, SQL 注入, SQL injection, SQLi, SSRF, CSRF, XXE, SSTI, 反序列化, deserialization,
+         Web, WAF, 文件上传, OAuth, JWT, PHP, Java, Spring, Struts, Shiro, Fastjson, Log4j, 中间件,
+         Burp, CMS, 原型链, prototype pollution, GraphQL, API 安全]
+  - cat: redteam
+    kw: [红队, red team, 渗透, pentest, penetration, 内网, 横向, lateral movement, 免杀, EDR, AV bypass,
+         C2, Cobalt Strike, 域渗透, Active Directory, Kerberos, NTLM, 社工, 攻防, HVV, 护网, bug bounty,
+         赏金, SRC, 信息收集, 提权, privilege escalation]
+  - cat: vuln
+    kw: [漏洞, vulnerability, vulnerabilities, exploit, 漏洞利用, PoC, 补丁, patch]
