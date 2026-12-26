@@ -449,12 +449,20 @@ def test_article_url_is_shown_without_tracking_parameters(run, capsys, raw, show
     assert f"  {shown}" in capsys.readouterr().out.splitlines()
 
 
-def test_drops_the_same_tracking_parameters_as_the_crawler_id_normalization(run, capsys):
-    from crawler.util import _DROP_PARAMS
+def test_drops_exactly_the_same_tracking_parameters_as_the_crawler_id_normalization(run, capsys):
+    """双向一致：两边任何一边多了或少了一个参数，都会有一个参数在另一边没被去掉。"""
+    from crawler.util import _DROP_PARAMS, normalize_url
+    from pusher.digest import _TRACKING_PARAMS
 
-    raw = "https://ex.com/p?keep=1&" + "&".join(f"{k}=v" for k in sorted(_DROP_PARAMS)) + "&UTM_Source=x"
+    params = sorted(_DROP_PARAMS | _TRACKING_PARAMS)
+    raw = "https://ex.com/p?keep=1&" + "&".join(f"{k}=v" for k in params) + "&UTM_Source=x"
+    # 推送端：显示的原文地址去掉了全部参数
     preview_day(run, [item(1, "vuln", url=raw)])
     assert "  https://ex.com/p?keep=1" in capsys.readouterr().out.splitlines()
+    # 抓取端：算 ID 时同样去掉了全部参数
+    assert normalize_url(raw) == normalize_url("https://ex.com/p?keep=1")
+    for k in params:
+        assert normalize_url(f"https://ex.com/p?{k}=v") == "https://ex.com/p", k
 
 
 def test_titles_are_not_html_escaped_and_long_titles_are_clipped(run, capsys):
