@@ -182,3 +182,31 @@ def test_closing_issue_removes_article_from_reading_list_but_keeps_fulltext_and_
     assert read_json(docs / "a" / f"{aid}.json") == art_before
     # 关闭和重新打开都不再改标题、不再发评论
     assert len(gh.titles) == 1 and len(gh.comments) == 1
+
+
+def test_feed_without_fulltext_uses_summary_and_comment_says_fulltext_pending_07(env):
+    short = "<p>Only a teaser, the rest is on the website.</p>"   # 不足 500 字，不算全文
+    cfg, data, http, items = crawl(env, [dict(ENTRY, content=short,
+                                              desc="Teaser: three kernel bugs found by fuzzing, details on the site.")])
+    aid = items[0]["id"]
+    gh = FakeGitHub([issue(42, f"read: {aid}")])
+
+    handle_issue(data, cfg, 42, gh=gh, getter=http, now=bj(2026, 12, 28, 10, 5))
+
+    art = read_json(data / "docs" / "a" / f"{aid}.json")
+    assert art["paras"] == ["Teaser: three kernel bugs found by fuzzing, details on the site."]
+    assert [it["id"] for it in read_json(data / "docs" / "reading.json")["items"]] == [aid]
+    assert gh.titles == [(42, f"read: {aid} Fuzzing the kernel network stack")]
+    assert len(gh.comments) == 1 and "全文待 07 实现" in gh.comments[0][1]
+
+
+def test_article_not_in_recent_lists_gets_failure_comment_and_stays_out_of_reading_list(env):
+    cfg, data, http, items = crawl(env, [ENTRY])
+    gh = FakeGitHub([issue(43, "read: 0123456789ab")])
+
+    handle_issue(data, cfg, 43, gh=gh, getter=http, now=bj(2026, 12, 28, 10, 5))
+
+    assert not (data / "docs" / "a" / "0123456789ab.json").exists()
+    assert read_json(data / "docs" / "reading.json")["items"] == []
+    assert gh.titles == []
+    assert len(gh.comments) == 1 and "找不到" in gh.comments[0][1]
