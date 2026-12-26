@@ -67,7 +67,7 @@ def _default_day(cfg, fetch_json, now: datetime) -> str:
 
 
 def _digest(cfg, day_obj: dict) -> list[str]:
-    return build_messages([day_obj], site=cfg.site, fmt=cfg.fmt, per_cat=cfg.per_cat)
+    return build_messages([day_obj], cfg)
 
 
 def _deliver(messages: list[str], cfg, send) -> int:
@@ -145,8 +145,7 @@ def _run(cfg, now: datetime, fetch_json, send, state_path: Path) -> int:
         if not pending:
             print(f"今天（{today}）的数据还没生成，也没有其他待推送的日期")
             return 0
-    code = _deliver(build_messages([_load_day(cfg, fetch_json, d) for d in pending], site=cfg.site,
-                                   fmt=cfg.fmt, per_cat=cfg.per_cat), cfg, send)
+    code = _deliver(build_messages([_load_day(cfg, fetch_json, d) for d in pending], cfg), cfg, send)
     if code == 0:
         state["last_pushed"] = pending[-1]
         _save_state(state_path, state)

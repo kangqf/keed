@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from urllib.parse import unquote_plus
 
+from .formats import FORMATS
 from .ranking import rank_key
 
 MAX_BYTES = 4000      # 每条消息的字节上限（UTF-8）；SeaTalk 单条上限约 4096，留一点余量
@@ -54,36 +55,6 @@ def _is_tracking(key: str) -> bool:
     return k.startswith("utm_") or k in _TRACKING_PARAMS
 
 
-# 标题、来源里会被 SeaTalk 当成格式的字符换成全角（实测 *x* 会变斜体；不确定是否支持反斜杠转义）
-_MD_SPECIALS = str.maketrans({"*": "＊", "_": "＿", "`": "｀", "~": "～"})
-
-
-class _Markdown:
-    bullet = "-"
-
-    def title(self, s):
-        return f"**{s}**"
-
-    def text(self, s):
-        return s.translate(_MD_SPECIALS)
-
-    def category(self, name, total):
-        return f"**{name}**（{total}）"
-
-
-class _Text:
-    bullet = "•"
-
-    def title(self, s):
-        return s
-
-    def text(self, s):
-        return s
-
-    def category(self, name, total):
-        return f"【{name}】（{total}）"
-
-
 def _full_list(links) -> list[str]:  # links: [(日期, url)]
     if len(links) == 1:
         return [f"完整列表：{links[0][1]}"]
@@ -97,9 +68,6 @@ def _item(r, it, site) -> str:
     return (f"{r.bullet} {fire}{r.text(_clip(it['title'], TITLE_MAX))}{src}\n"
             f"  {clean_url(it['url'])}\n"
             f"  📖 {short_mark_url(site, it['id'])}")
-
-
-RENDERERS = {"markdown": _Markdown(), "text": _Text()}
 
 
 def _merge(days: list[dict]):
@@ -160,13 +128,14 @@ def _pack(blocks: list[list[str]], limit: int) -> list[str]:
     return msgs
 
 
-def build_messages(days: list[dict], *, site: str, fmt: str = "markdown", per_cat: int = 5,
-                   max_bytes: int = MAX_BYTES, max_messages: int = MAX_MESSAGES) -> list[str]:
+def build_messages(days: list[dict], cfg, *, max_bytes: int = MAX_BYTES,
+                   max_messages: int = MAX_MESSAGES) -> list[str]:
     """返回要发送的消息列表：每条不超过 max_bytes 字节（UTF-8），最多 max_messages 条。
+    cfg 是推送配置（pusher.config.Config，用到 site、fmt、per_cat），和 test_message、reminder_message 一致。
 
     放不下时逐步减少每类篇数（最少 1 篇）；每类 1 篇仍放不下，就截掉后面的分类并在末尾说明。
     """
-    r = RENDERERS[fmt]
+    r, site, per_cat = FORMATS[cfg.fmt].renderer, cfg.site, cfg.per_cat
     dates = sorted(d["date"] for d in days)
     label = dates[0] if len(dates) == 1 else f"{dates[0]} ~ {dates[-1]}"
     total, cats = _merge(days)
@@ -195,7 +164,7 @@ def build_messages(days: list[dict], *, site: str, fmt: str = "markdown", per_ca
 def test_message(cfg, now) -> str:
     """格式测试消息：用和摘要相同的排版（加粗分类、列表、裸 URL、📖 短链接、特殊字符处理），
     在真实群里确认显示效果。"""
-    r = RENDERERS[cfg.fmt]
+    r = FORMATS[cfg.fmt].renderer
     sample = [
         {"id": "000000000000", "hot": True, "source": "示例来源",
          "title": "示例：标题里的 *星号* 和 _下划线_ 不应变成斜体，a < b && \"c\"",
@@ -213,7 +182,7 @@ def test_message(cfg, now) -> str:
 
 def reminder_message(cfg, day: str) -> str:
     """12 点后今天的数据还没生成时发的提醒（每天最多一次）。"""
-    r = RENDERERS[cfg.fmt]
+    r = FORMATS[cfg.fmt].renderer
     return "\n".join([
         r.title(f"keed 提醒 · {day}"),
         f"今天的数据还没生成，请看 Actions 是否运行失败：https://github.com/{cfg.repo}/actions",
