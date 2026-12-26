@@ -1,5 +1,6 @@
 """推送入口。测试接缝：main(argv, now=, fetch_json=, send=, state_path=, environ=,
-launchctl=, home=, python=, repo_root=, uid=)。后五个给 install / uninstall / status 和日志截断用。
+launchctl=, home=, python=, repo_root=, uid=, sleep=)。launchctl 到 uid 给 install / uninstall / status 和日志截断用；
+sleep 是限速用的等待函数（连续发送时每两条之间至少隔 1 秒），测试里注入假时钟。
 
 命令：
   run              定时运行用（launchd 每 15 分钟一次）：自己判断该不该发，见 _run
@@ -18,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import urllib.error
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -32,6 +34,7 @@ DEFAULT_STATE = "~/.config/keed/state.json"
 PUSH_HOUR = 9      # 9 点之前不推送
 REMIND_HOUR = 12   # 12 点后今天的数据还没生成就提醒
 LOOKBACK_DAYS = 7  # 含今天
+SEND_INTERVAL = 1.0  # 秒，连续发送时每两条之间的最小间隔
 USAGE = "用法：python3 -m pusher {run | preview [日期] | resend <日期> | test | install | uninstall | status}"
 
 
@@ -70,16 +73,37 @@ def _digest(cfg, day_obj: dict) -> list[str]:
     return build_messages([day_obj], cfg)
 
 
-def _deliver(messages: list[str], cfg, send) -> int:
+class _Pacer:
+    """限速：同一次运行里连续发送时，每两条之间至少隔 SEND_INTERVAL 秒（SeaTalk 每分钟最多 60 条）。
+    sleep 可注入，测试里用假时钟，不真正等待。"""
+
+    def __init__(self, sleep):
+        self._sleep = sleep
+        self._sent_before = False
+
+    def wait(self) -> None:
+        if self._sent_before:
+            self._sleep(SEND_INTERVAL)
+        self._sent_before = True
+
+
+def _deliver(messages: list[str], cfg, send, pacer: _Pacer) -> int:
+    """逐条发送，返回成功发出的条数；遇到失败就停（等于 len(messages) 表示全部成功）。"""
     if not cfg.webhook:
         raise PushError(f"没有配置 KEED_SEATALK_WEBHOOK（env 文件：{cfg.path}）")
     for i, content in enumerate(messages, 1):
+        pacer.wait()
         status, text = send(cfg.webhook, seatalk.payload(content, cfg.fmt))
         if not seatalk.is_success(status, text):
             print(f"发送失败 [{i}/{len(messages)}] HTTP {status} {text}", file=sys.stderr)
-            return 1
+            return i - 1
         print(f"[{i}/{len(messages)}] HTTP {status} {text}")
-    return 0
+    return len(messages)
+
+
+def _send_all(messages: list[str], cfg, send, pacer: _Pacer) -> int:
+    """全部成功返回 0，否则 1。"""
+    return 0 if _deliver(messages, cfg, send, pacer) == len(messages) else 1
 
 
 def _load_state(path: Path) -> dict:
@@ -110,7 +134,7 @@ def _site_days(cfg, fetch_json) -> list[str]:
         raise PushError(f"读取站点索引失败：{e}") from None
 
 
-def _run(cfg, now: datetime, fetch_json, send, state_path: Path) -> int:
+def _run(cfg, now: datetime, fetch_json, send, state_path: Path, pacer: _Pacer) -> int:
     """周末、9 点前不发；把「上次推送之后到今天」（最多回看 7 天，第一次运行只算今天）站点上有的日期合并成一份摘要。
     今天的数据还没生成：12 点前什么都不做；12 点后先提醒（每天一次），再推之前还没推的日期。
     只有发送成功才写状态，失败时下一次运行会重试。"""
@@ -138,14 +162,14 @@ def _run(cfg, now: datetime, fetch_json, send, state_path: Path) -> int:
             print(f"今天（{today}）的数据还没生成，{REMIND_HOUR} 点前先不推送")
             return 0
         if state.get("last_reminded") != today.isoformat():
-            if _deliver([reminder_message(cfg, today.isoformat())], cfg, send) != 0:
+            if _send_all([reminder_message(cfg, today.isoformat())], cfg, send, pacer) != 0:
                 return 1
             state["last_reminded"] = today.isoformat()
             _save_state(state_path, state)
         if not pending:
             print(f"今天（{today}）的数据还没生成，也没有其他待推送的日期")
             return 0
-    code = _deliver(build_messages([_load_day(cfg, fetch_json, d) for d in pending], cfg), cfg, send)
+    code = _send_all(build_messages([_load_day(cfg, fetch_json, d) for d in pending], cfg), cfg, send, pacer)
     if code == 0:
         state["last_pushed"] = pending[-1]
         _save_state(state_path, state)
@@ -153,11 +177,12 @@ def _run(cfg, now: datetime, fetch_json, send, state_path: Path) -> int:
 
 
 def main(argv=None, *, now=None, fetch_json=None, send=None, state_path=None, environ=None,
-         launchctl=None, home=None, python=None, repo_root=None, uid=None) -> int:
+         launchctl=None, home=None, python=None, repo_root=None, uid=None, sleep=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     now = (now or datetime.now(BJ)).astimezone(BJ)
     fetch_json = fetch_json or http_fetch_json
     send = send or seatalk.http_send
+    pacer = _Pacer(sleep or time.sleep)
     state_path = Path(state_path or Path(DEFAULT_STATE).expanduser())
     cmd, args = (argv[0], argv[1:]) if argv else ("", [])
     home = Path(home or Path.home())
@@ -177,11 +202,11 @@ def main(argv=None, *, now=None, fetch_json=None, send=None, state_path=None, en
                 print(msg)
             return 0
         if cmd == "resend" and len(args) == 1:
-            return _deliver(_digest(cfg, _load_day(cfg, fetch_json, _check_date(args[0]))), cfg, send)
+            return _send_all(_digest(cfg, _load_day(cfg, fetch_json, _check_date(args[0]))), cfg, send, pacer)
         if cmd == "run" and not args:
-            return _run(cfg, now, fetch_json, send, state_path)
+            return _run(cfg, now, fetch_json, send, state_path, pacer)
         if cmd == "test" and not args:
-            return _deliver([test_message(cfg, now)], cfg, send)
+            return _send_all([test_message(cfg, now)], cfg, send, pacer)
         if cmd in ("install", "uninstall", "status") and not args:
             if launchctl is None and sys.platform != "darwin":
                 raise PushError(f"{cmd} 只能在 macOS 上用（需要 launchd）")

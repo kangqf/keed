@@ -54,18 +54,29 @@ class Recorder:
         return self.reply
 
 
+class FakeClock:
+    """假时钟：sleep 只把时间往前拨，不真正等待。"""
+
+    def __init__(self):
+        self.t = 0.0
+
+    def sleep(self, seconds: float) -> None:
+        self.t += seconds
+
+
 @pytest.fixture
 def run(tmp_path):
-    """run(argv, env_text=..., site=..., send=...) -> (退出码, stdout, stderr, recorder)。"""
+    """run(argv, env_text=..., site=..., send=..., clock=...) -> (退出码, recorder)。sleep 注入假时钟，测试不真正等待。"""
     env_file = tmp_path / "keed.env"
     state = tmp_path / "state.json"
 
     def _run(argv, env_text="KEED_SEATALK_WEBHOOK=https://hook.example/abc\n", site=None, send=None,
-             environ=None, now=NOW):
+             environ=None, now=NOW, clock=None):
         env_file.write_text(env_text, encoding="utf-8")
         rec = send or Recorder()
         code = main(argv, now=now, fetch_json=site or FakeSite(), send=rec, state_path=state,
-                    environ={"KEED_ENV": str(env_file), **(environ or {})}, home=tmp_path)  # run 会截断 home 下的日志
+                    environ={"KEED_ENV": str(env_file), **(environ or {})}, home=tmp_path,  # run 会截断 home 下的日志
+                    sleep=(clock or FakeClock()).sleep)
         return code, rec
 
     _run.state = state
