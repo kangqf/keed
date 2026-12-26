@@ -37,13 +37,13 @@ KINDLE_CFLAGS ?= -std=gnu11 -O2 -g -Wall -Wextra -march=armv7-a -mtune=cortex-a9
 KINDLE_DEFS ?=
 
 # 可移植核心（宿主机可编译、可测试）
-# keed: 加了 src/keed_cache.c
+# keed: 加了 src/keed_cache.c、src/keed_image.c（票 14，PNG 解码用 vendor/stb_image.h）
 PORTABLE_SRC := src/util.c src/json.c src/sources.c src/text.c src/canvas.c src/font.c \
-                src/ui.c src/store.c src/keed_cache.c src/net.c src/app.c
+                src/ui.c src/store.c src/keed_cache.c src/keed_image.c src/net.c src/app.c
 # Kindle 平台层
 PLATFORM_SRC := $(PORTABLE_SRC) src/fb.c src/input.c src/main.c
 NATIVE_HTTP_SRC := src/http_native.c src/ca_bundle.c
-HEADERS := $(wildcard src/*.h) vendor/stb_truetype.h
+HEADERS := $(wildcard src/*.h) vendor/stb_truetype.h vendor/stb_image.h # keed: stb_image.h
 
 MBEDTLS_SRC := $(wildcard vendor/mbedtls/library/*.c)
 MBEDTLS_HOST_OBJ := $(patsubst vendor/mbedtls/library/%.c,build/mbedtls-host/%.o,$(MBEDTLS_SRC))

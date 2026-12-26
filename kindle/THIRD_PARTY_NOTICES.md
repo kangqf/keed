@@ -6,6 +6,7 @@
 |---|---|---|---|
 | **Mbed TLS 3.6.2** | `vendor/mbedtls/`（许可全文 `vendor/mbedtls/LICENSE`） | Apache License 2.0 | 内置 HTTPS 客户端（`src/http_native.c`），不依赖设备上的 `curl` |
 | **stb_truetype.h** | `vendor/stb_truetype.h` | 公有领域 / MIT（见文件头） | TrueType/OpenType 字形光栅化，用于渲染 Noto Sans SC OTF |
+| **stb_image.h** v2.34（keed 新增，取自 <https://github.com/nothings/stb> 21866938） | `vendor/stb_image.h` | 公有领域（Unlicense）/ MIT 二选一（见文件末尾） | 精读图片 PNG 解码（`src/keed_image.c`，只编进 PNG、只从内存解码） |
 | **Noto Sans SC** Regular / Bold | `fonts/noto/NotoSansSC-*.otf`（许可全文 `fonts/noto/LICENSE`） | SIL Open Font License 1.1 | 界面与正文字体（思源黑体） |
 | **Mozilla CA 证书包** | `vendor/cacert.pem`，嵌入为 `src/ca_bundle.c` | Mozilla Public License 2.0 | 取自 curl 项目的 CA 根证书，用于 HTTPS 证书校验 |
 | **FBInk**（`fbink` 可执行文件，取自 KOReader v2026.07.1 的 Kindle 分发版） | `vendor/fbink/fbink`（许可全文 `vendor/fbink/COPYING`），打包到 `newsreader/bin/fbink` | GNU GPL v3.0 | 向 Kindle 墨水屏控制器发送刷新请求（`src/fb.c` 只通过命令行调用：`fbink -W <waveform> [-f] -s`）；源码见 <https://github.com/NiLuJe/FBInk> |
