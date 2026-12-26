@@ -1,22 +1,28 @@
-"""推送入口。测试接缝：main(argv, now=, fetch_json=, send=, state_path=, environ=)。
+"""推送入口。测试接缝：main(argv, now=, fetch_json=, send=, state_path=, environ=,
+launchctl=, home=, python=, repo_root=, uid=)。后五个给 install / uninstall / status 和日志截断用。
 
 命令：
   run              定时运行用（launchd 每 15 分钟一次）：自己判断该不该发，见 _run
   preview [日期]   只打印，不发送；不给日期时用今天，今天还没有数据就用站点上最新的一天
   resend <日期>    重发某天的摘要，不修改状态
   test             发一条格式测试消息
+  install          生成并加载 launchd 任务（macOS），重复执行是幂等的
+  uninstall        卸载 launchd 任务
+  status           查看 launchd 任务状态、日志最后 20 行和状态文件
 
-状态文件（最后推送日期、最后提醒日期）只有 run 会读写，其他命令都不碰它。
+状态文件（最后推送日期、最后提醒日期）只有 run 会写，status 只读出来显示，其他命令都不碰它。
+run 开始时先检查 launchd 日志（~/Library/Logs/keed/pusher.log），超过 1MB 就截断到最后 200KB。
 """
 from __future__ import annotations
 
 import json
+import os
 import sys
 import urllib.error
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import seatalk
+from . import launchd, seatalk
 from .config import ConfigError, load_config
 from .digest import build_messages, reminder_message, test_message
 from .site import http_fetch_json
@@ -26,7 +32,7 @@ DEFAULT_STATE = "~/.config/keed/state.json"
 PUSH_HOUR = 9      # 9 点之前不推送
 REMIND_HOUR = 12   # 12 点后今天的数据还没生成就提醒
 LOOKBACK_DAYS = 7  # 含今天
-USAGE = "用法：python3 -m pusher {run | preview [日期] | resend <日期> | test}"
+USAGE = "用法：python3 -m pusher {run | preview [日期] | resend <日期> | test | install | uninstall | status}"
 
 
 class PushError(Exception):
@@ -147,13 +153,21 @@ def _run(cfg, now: datetime, fetch_json, send, state_path: Path) -> int:
     return code
 
 
-def main(argv=None, *, now=None, fetch_json=None, send=None, state_path=None, environ=None) -> int:
+def main(argv=None, *, now=None, fetch_json=None, send=None, state_path=None, environ=None,
+         launchctl=None, home=None, python=None, repo_root=None, uid=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     now = (now or datetime.now(BJ)).astimezone(BJ)
     fetch_json = fetch_json or http_fetch_json
     send = send or seatalk.http_send
     state_path = Path(state_path or Path(DEFAULT_STATE).expanduser())
     cmd, args = (argv[0], argv[1:]) if argv else ("", [])
+    home = Path(home or Path.home())
+    if cmd == "run":
+        try:
+            launchd.truncate_log(launchd.log_path(home))
+        except OSError as e:
+            print(f"截断日志失败：{e}", file=sys.stderr)
+        print(f"[{now:%Y-%m-%d %H:%M}] run")
     try:
         cfg = load_config(environ)
         if cmd == "preview" and len(args) <= 1:
@@ -169,6 +183,19 @@ def main(argv=None, *, now=None, fetch_json=None, send=None, state_path=None, en
             return _run(cfg, now, fetch_json, send, state_path)
         if cmd == "test" and not args:
             return _deliver([test_message(cfg, now)], cfg, send)
+        if cmd in ("install", "uninstall", "status") and not args:
+            if launchctl is None and sys.platform != "darwin":
+                raise PushError(f"{cmd} 只能在 macOS 上用（需要 launchd）")
+            launchctl = launchctl or launchd.system_launchctl
+            uid = os.getuid() if uid is None else uid
+            if cmd == "install":
+                return launchd.install(
+                    cfg, launchctl=launchctl, home=home, uid=uid,
+                    python=os.path.abspath(python or sys.executable),
+                    repo_root=os.path.abspath(repo_root or Path(__file__).resolve().parent.parent))
+            if cmd == "uninstall":
+                return launchd.uninstall(launchctl=launchctl, home=home, uid=uid)
+            return launchd.status(launchctl=launchctl, home=home, uid=uid, state_path=state_path)
     except (PushError, ConfigError) as e:
         print(e, file=sys.stderr)
         return 2

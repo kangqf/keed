@@ -12,6 +12,7 @@
 - `.github/workflows/daily.yml`：每天北京时间 07:30 抓取（也可手动触发），结果提交到 `data` 分支
 - `.github/workflows/refresh-opml.yml`：每周一北京时间 09:00 从上游更新 OPML，有变化就开（或更新）`bot/refresh-opml` 分支的 PR；上游源数量少于 10 个时视为异常并跳过
 - `tests/`：pytest。`tests/fixtures/site/` 是跨端 JSON 样本（站点索引 + 周六/周日/周一三天列表），推送端和阅读器的测试直接使用；由 `tests/test_fixtures_contract.py` 生成并校验，抓取端输出格式有意变化后用 `KEED_UPDATE_FIXTURES=1 python -m pytest tests/test_fixtures_contract.py` 重新生成
+- `pusher/`：本机推送端（只用标准库），部署见下面的「本机推送部署」
 - `kindle/`：Kindle 阅读器，`git subtree --squash` 引入的 [koukanana/kindle-news-reader](https://github.com/koukanana/kindle-news-reader)。合入上游、发布（推送 `kindle-v*` tag → Release）、PW3 基线测试见 `kindle/README.md` 顶部的 keed 说明和 `kindle/PW3-BASELINE.md`。
 - `.github/workflows/kindle-release.yml`：推送 `kindle-v*` tag 时构建并发布 Kindle 包
 
@@ -31,6 +32,60 @@
 
 - `docs/health.json`：本次运行抓取失败的源和原因（HTTP 状态码、超时、`返回的是 HTML 页面` 表示源已失效或被 WAF 拦截等），定期据此清理 `exclude_feeds`
 - 降噪规则（排除分组/源/关键词、单源每天 10 篇上限）、分组映射、关键词分类规则、highlight 词都在 `config/keed.yml`
+
+## 本机推送部署
+
+推送端 `pusher/` 只用 Python 标准库（3.10+），在 Mac 上由 launchd 每 15 分钟运行一次 `python3 -m pusher run`（加载时也先运行一次），自己判断该不该发：周末和 9 点前不发，合并上次推送之后的日期，12 点后今天还没数据就提醒一次。
+
+**1. 写 env 文件** `~/.config/keed/keed.env`（webhook 只放这里，不进仓库、不进 plist）：
+
+```sh
+mkdir -p ~/.config/keed
+cat > ~/.config/keed/keed.env <<'ENV'
+KEED_SEATALK_WEBHOOK=https://openapi.seatalk.io/webhook/group/<token>
+KEED_SITE=https://kangqingfei.cn/keed
+KEED_REPO=kangqf/keed
+KEED_FORMAT=markdown
+KEED_PER_CAT=5
+ENV
+chmod 600 ~/.config/keed/keed.env
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `KEED_SEATALK_WEBHOOK` | SeaTalk 群系统账号的 webhook 地址（必填，`<token>` 换成真实值） |
+| `KEED_SITE` | 站点地址，读取 `index.json` 和 `feed/<日期>.json` |
+| `KEED_REPO` | 仓库名，提醒消息里的 Actions 链接用 |
+| `KEED_FORMAT` | `markdown`（SeaTalk `format:1`）或 `text`（`format:2`） |
+| `KEED_PER_CAT` | 每类最多几篇；3 条消息放不下时会自动减少 |
+
+env 文件放在别处时，执行 install 前设好 `KEED_ENV=<路径>`，install 会把这个绝对路径写进 plist。
+
+**2. 安装、查看、卸载**（在仓库根目录 `~/code/keed` 下执行；plist 里记录的是执行 install 时的解释器绝对路径和仓库目录，换了 Python 或移动了仓库要重新 install）：
+
+```sh
+cd ~/code/keed
+python3 -m pusher install     # 生成 ~/Library/LaunchAgents/io.github.kangqf.keed.pusher.plist 并加载；可重复执行
+python3 -m pusher status      # plist 是否存在、launchctl print 的关键状态、日志最后 20 行、状态文件
+python3 -m pusher uninstall   # 卸载并删除 plist；env 文件、状态文件、日志保留
+```
+
+install 会先检查 env 文件和 webhook，缺了就打印上面的模板并退出，不加载任务。重复 install 会先 `launchctl bootout` 旧任务再重新加载，不会产生重复任务。
+
+**3. 文件位置**
+
+- 日志：`~/Library/Logs/keed/pusher.log`（stdout 和 stderr 都在这里，每次运行先打一行 `[时间] run`；每次 run 开始时超过 1MB 就截断到最后 200KB）
+- 状态文件：`~/.config/keed/state.json`，`{"last_pushed": "YYYY-MM-DD", "last_reminded": "YYYY-MM-DD"}`，只有 `run` 会写；删掉它等于第一次运行（只推当天）
+- launchd 配置：`~/Library/LaunchAgents/io.github.kangqf.keed.pusher.plist`
+
+**4. 手动操作**（都不读写状态文件）
+
+```sh
+python3 -m pusher preview             # 只打印不发送：今天的摘要（今天还没数据就用最新一天）
+python3 -m pusher preview 2026-12-28  # 只打印某一天
+python3 -m pusher resend 2026-12-28   # 把某一天重发到群里
+python3 -m pusher test                # 发一条格式测试消息
+```
 
 ## 本地运行
 
