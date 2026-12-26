@@ -1,7 +1,7 @@
 """HTML → 墨水屏段落（spec「数据约定」里单篇全文的 paras）。
 
-票 06 只实现基本元素：普通段落、小标题（■）、列表项（•）、代码块（每行缩进 4 个空格）、图片（[图]）。
-引用、表格、长度上限等由票 07 在这里补全。
+普通段落、小标题（■ ）、列表项（• ）、代码块（每行缩进 4 个空格）、图片（[图]）、
+引用（> ）、表格（每行一段，单元格用 ` | ` 连接）；单篇最多 60KB（UTF-8），超出截断并追加提示。
 """
 from __future__ import annotations
 
@@ -28,8 +28,11 @@ class _Builder:
         self.paras: list[str] = []
         self.buf: list[str] = []
         self.prefix = ""
+        self.quote = 0   # 所在 blockquote 的层数
 
     def emit(self, text: str) -> None:
+        if self.quote and not text.startswith("    ") and text != "[图]":
+            text = "> " + text
         self.paras.append(text)
 
     def flush(self) -> None:
@@ -64,10 +67,20 @@ class _Builder:
                 self.prefix = ""
             elif name == "pre":
                 self.flush()
-                self._code(child.get_text())
+                inner = child.find("pre")  # trafilatura 输出 <pre>（缩进排版）<pre>代码</pre></pre>
+                self._code((inner or child).get_text())
             elif name == "img":
                 self.flush()
                 self.emit("[图]")
+            elif name == "table":
+                self.flush()
+                self._table(child)
+            elif name == "blockquote":
+                self.flush()
+                self.quote += 1
+                self.walk(child)
+                self.flush()
+                self.quote -= 1
             elif name == "br":
                 self.flush()
             elif name in _BLOCK:
@@ -76,6 +89,20 @@ class _Builder:
                 self.flush()
             else:
                 self.walk(child)
+
+    def _table(self, table: Tag) -> None:
+        """标题一段，每行一段，单元格用 ` | ` 连接（空单元格保留，列不错位）；嵌套表格只取文字。"""
+        cap = table.find("caption")
+        if cap is not None and cap.find_parent("table") is table:
+            text = _norm(cap.get_text(" "))
+            if text:
+                self.emit(text)
+        for tr in table.find_all("tr"):
+            if tr.find_parent("table") is not table:
+                continue
+            cells = [_norm(c.get_text(" ")) for c in tr.find_all(["td", "th"], recursive=False)]
+            if any(cells):
+                self.emit(" | ".join(cells))
 
     def _code(self, text: str) -> None:
         lines = text.replace("\r\n", "\n").replace("\t", "    ").split("\n")
@@ -87,12 +114,37 @@ class _Builder:
             self.emit("    " + line.rstrip())
 
 
-def html_to_paras(html: str) -> list[str]:
-    """把一段 HTML 转成段落数组；空输入返回空列表。"""
+MAX_BYTES = 60 * 1024
+TRUNCATED = "……（全文超过 60KB，后面的内容已截断，完整内容请看原文链接）"
+
+
+def truncate(paras: list[str], max_bytes: int = MAX_BYTES) -> list[str]:
+    """段落 UTF-8 字节总数不超过 max_bytes（含截断提示）。超出时整段保留到放不下为止，
+    放不下的那一段按字符截短，最后追加一段截断提示。"""
+    if sum(len(p.encode("utf-8")) for p in paras) <= max_bytes:
+        return paras
+    budget = max_bytes - len(TRUNCATED.encode("utf-8"))
+    out: list[str] = []
+    for p in paras:
+        n = len(p.encode("utf-8"))
+        if n <= budget:
+            out.append(p)
+            budget -= n
+            continue
+        cut = p.encode("utf-8")[:budget].decode("utf-8", "ignore").rstrip()
+        if cut and not p.startswith("    "):  # 代码行截一半没有意义，直接丢掉
+            out.append(cut)
+        break
+    out.append(TRUNCATED)
+    return out
+
+
+def html_to_paras(html: str, max_bytes: int = MAX_BYTES) -> list[str]:
+    """把一段 HTML 转成段落数组（单篇最多 max_bytes 字节）；空输入返回空列表。"""
     if not html or not html.strip():
         return []
     soup = BeautifulSoup(html, "html.parser")
     b = _Builder()
     b.walk(soup)
     b.flush()
-    return b.paras
+    return truncate(b.paras, max_bytes)

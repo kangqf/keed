@@ -186,22 +186,6 @@ def test_closing_issue_removes_article_from_reading_list_but_keeps_fulltext_and_
     assert len(gh.titles) == 1 and len(gh.comments) == 1
 
 
-def test_feed_without_fulltext_uses_summary_and_comment_says_fulltext_pending_07(env):
-    short = "<p>Only a teaser, the rest is on the website.</p>"   # 不足 500 字，不算全文
-    cfg, data, http, items = crawl(env, [dict(ENTRY, content=short,
-                                              desc="Teaser: three kernel bugs found by fuzzing, details on the site.")])
-    aid = items[0]["id"]
-    gh = FakeGitHub([issue(42, f"read: {aid}")])
-
-    handle_issue(data, cfg, 42, gh=gh, getter=http, now=bj(2026, 12, 28, 10, 5))
-
-    art = read_json(data / "docs" / "a" / f"{aid}.json")
-    assert art["paras"] == ["Teaser: three kernel bugs found by fuzzing, details on the site."]
-    assert [it["id"] for it in read_json(data / "docs" / "reading.json")["items"]] == [aid]
-    assert gh.titles == [(42, f"read: {aid} Fuzzing the kernel network stack")]
-    assert len(gh.comments) == 1 and "全文待 07 实现" in gh.comments[0][1]
-
-
 def test_article_not_in_recent_lists_gets_failure_comment_and_stays_out_of_reading_list(env):
     cfg, data, http, items = crawl(env, [ENTRY])
     gh = FakeGitHub([issue(43, "read: 0123456789ab")])
@@ -234,6 +218,20 @@ CN_HTML = (
 )
 
 
+WEEKLY_PAGE = (
+    "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Weekly security news roundup | Blog A</title></head>"
+    "<body><header><nav><a href='/'>Home</a> <a href='/about'>About</a></nav></header><main><article>"
+    "<h1>Weekly security news roundup</h1>"
+    "<p>This week a browser zero-day was patched after reports of exploitation in the wild, and a new "
+    "ransomware family started targeting hypervisors. Here is what you need to know.</p>"
+    "<h2>Browser 0day</h2>"
+    "<blockquote><p>We are aware of reports that an exploit exists in the wild.</p></blockquote>"
+    "<table><tr><th>Product</th><th>Fixed version</th></tr><tr><td>Chrome</td><td>131.0.6778.204</td></tr></table>"
+    "<h2>Ransomware</h2><p>The new family encrypts virtual machine disks directly on the host.</p>"
+    "</article></main><footer><p>© 2026 Blog A</p></footer></body></html>"
+).encode("utf-8")
+
+
 def test_cross_end_samples_match_committed_fixtures(env):
     cfg, data, set_feeds = env
     set_feeds([("", "Blog A", FEED), ("", "安全客博客", FEED_CN)])
@@ -256,8 +254,10 @@ def test_cross_end_samples_match_committed_fixtures(env):
         issue(42, f"read: {items['某 OA 前台反序列化漏洞分析']}", created_at="2026-12-28T02:02:00Z"),
         issue(43, f"read: {items['Weekly security news roundup']}", created_at="2026-12-28T03:30:00Z"),
     ])
+    # 周报的 feed 只有摘要，走原网页回退（页面里有引用和表格，样本覆盖阅读器要处理的全部段落形态）
+    pages = FakeHTTP({"https://blog-a.example.com/p/weekly-52": WEEKLY_PAGE})
     for n in (41, 42, 43):
-        handle_issue(data, cfg, n, gh=gh, getter=http, now=bj(2026, 12, 28, 11, 40))
+        handle_issue(data, cfg, n, gh=gh, getter=http, page_getter=pages, now=bj(2026, 12, 28, 11, 40))
 
     docs = data / "docs"
     produced = {"reading.json": (docs / "reading.json").read_bytes()}
@@ -278,4 +278,6 @@ def test_cross_end_samples_match_committed_fixtures(env):
     assert any(p.startswith("• ") for p in paras)
     assert any(p.startswith("    ") for p in paras)
     assert "[图]" in paras
+    assert any(p.startswith("> ") for p in paras)
+    assert any(" | " in p for p in paras)
     assert any(p[:1] not in ("■", "•", " ", "[", ">") for p in paras)

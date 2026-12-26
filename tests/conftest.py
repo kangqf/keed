@@ -41,10 +41,12 @@ class FakeHTTP:
 
     def __init__(self, routes: dict[str, bytes] | None = None):
         self.routes = dict(routes or {})
+        self.calls: list[str] = []
 
     def __call__(self, url: str, cfg: dict) -> bytes:
         import requests
 
+        self.calls.append(url)
         if url not in self.routes:
             raise requests.HTTPError(f"404 Client Error: Not Found for url: {url}")
         return self.routes[url]
