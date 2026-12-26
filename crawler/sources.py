@@ -56,15 +56,22 @@ def load_feeds(cfg: dict) -> list[Feed]:
         except ET.ParseError as e:
             print(f"[!] OPML 解析失败，跳过：{path}: {e}")
             continue
+        n_group = n_feed = n_dup = 0
         for f in items:
             if f.group.lower() in excl_groups:
+                n_group += 1
                 continue
             low = f.url.lower()
             if any(x in low for x in excl_feeds):
+                n_feed += 1
                 continue
             key = normalize_url(f.url)
             if key in seen:
+                n_dup += 1
                 continue
             seen.add(key)
             feeds.append(f)
+        kept = len(items) - n_group - n_feed - n_dup
+        print(f"[+] {src['name']}: OPML {len(items)} 个源，排除分组 {n_group}，排除源 {n_feed}，"
+              f"与前面合集重复 {n_dup}，新增 {kept}")
     return feeds

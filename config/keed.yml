@@ -7,35 +7,33 @@ timezone_offset: 8       # 北京时间
 
 fetch:
   window_hours: 72       # 只收这段时间内发布的文章（配合 seen 去重，漏跑可补）
-  max_per_feed: 10       # 单源单次最多收录篇数
+  max_per_feed: 10       # 单源每天最多收录篇数（同一天重跑时，当天已收录的也计入）
   workers: 48
   connect_timeout: 8
   read_timeout: 15
-  max_feed_bytes: 5000000
+  total_timeout: 40      # 单个源下载总时长上限（秒），防止慢速服务器拖住线程
+  max_feed_bytes: 20000000   # 解压后大小；部分公众号 feed 带全文，超过 5MB
 
 retention:
   feed_days: 30          # docs/feed、docs/day 保留天数
   seen_days: 90          # state/seen.tsv 保留天数
 
 # 订阅源：file 为仓库内 OPML；url 为上游地址（refresh-opml 工作流用来更新本地副本）
-# enabled: false 表示每日抓取暂不加载（票 01 只用 CustomRSS 打通链路，票 02 再接入全量合集）
+# 按顺序加载，规范化 URL 相同的源只保留第一次出现的那个（collection/group 以它为准）
+# 可选 enabled: false 临时停用某个合集
 sources:
   - name: CustomRSS
     file: config/rss/CustomRSS.opml
   - name: CyberSecurityRSS
-    enabled: false
     file: config/rss/CyberSecurityRSS.opml
     url: https://raw.githubusercontent.com/zer0yu/CyberSecurityRSS/master/CyberSecurityRSS.opml
   - name: Chinese-Security-RSS
-    enabled: false
     file: config/rss/Chinese-Security-RSS.opml
     url: https://raw.githubusercontent.com/zhengjim/Chinese-Security-RSS/master/Chinese-Security-RSS.opml
   - name: awesome-security-feed
-    enabled: false
     file: config/rss/awesome-security-feed.opml
     url: https://raw.githubusercontent.com/mrtouch93/awesome-security-feed/main/security_feeds.opml
   - name: wechat2rss
-    enabled: false
     file: config/rss/wechat2rss-sec.opml
     url: https://wechat2rss.xlab.app/opml/sec.opml
 
@@ -94,7 +92,7 @@ keyword_rules:
     kw: [云安全, 云原生, cloud, Kubernetes, K8s, Docker, 容器, AWS, Azure, GCP, 阿里云, Serverless,
          LLM, AI, 大模型, 人工智能, prompt injection, 提示词注入, 智能体, agent, MCP, GPT, Claude, 机器学习]
   - cat: binary
-    kw: [逆向, reverse engineering, reversing, pwn, fuzz, fuzzing, 模糊测试, 二进制, binary, 内核, kernel,
+    kw: [逆向, reverse engineering, reversing, pwn, "fuzz*", 模糊测试, 二进制, binary, 内核, kernel,
          堆溢出, heap overflow, 栈溢出, overflow, UAF, use-after-free, IDA, Ghidra, WinDbg, ROP, glibc, V8, 符号执行,
          虚拟机保护, 脱壳, 加壳, CTF]
   - cat: web

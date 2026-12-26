@@ -8,30 +8,35 @@ from pathlib import Path
 from .classify import Classifier
 from .enrich import enrich
 from .fetch import FeedResult, Getter, fetch_all, http_get
-from .site import prune, write_day, write_day_html, write_index
+from .site import load_json, prune, write_day, write_day_html, write_index
 from .sources import load_feeds
 from .state import Seen
 from .util import clip, fmt_time, make_id, norm_title, now_local
 
 
-def build_items(results: list[FeedResult], cfg: dict, seen: Seen, now_ts: int, today: str) -> list[dict]:
+def build_items(results: list[FeedResult], cfg: dict, seen: Seen, now_ts: int, today: str,
+                existing: list[dict] = ()) -> list[dict]:
+    """existing：当天已经收录的文章（同一天重跑时），参与同标题去重和单源每日上限。"""
     clf = Classifier(cfg)
     window = cfg["fetch"]["window_hours"] * 3600
     per_feed = cfg["fetch"]["max_per_feed"]
     off = cfg["timezone_offset"]
-    titles: set[str] = set()
+    titles: set[str] = {norm_title(it.get("title", "")) for it in existing} - {""}
     items: list[dict] = []
+    taken_today: dict[str, int] = {}
+    for it in existing:
+        taken_today[it.get("feed", "")] = taken_today.get(it.get("feed", ""), 0) + 1
     # 稳定顺序：按合集、源 URL 排序，保证同标题去重结果可复现
     for res in sorted(results, key=lambda r: (r.feed.collection, r.feed.url)):
         if not res.ok:
             continue
         entries = sorted(res.entries, key=lambda e: -(e.ts or 0))
-        taken = 0
+        taken = taken_today.get(res.feed.url, 0)  # 单源上限按天计算：当天已收录的也算
         for e in entries:
             if taken >= per_feed:
                 break
             ts = e.ts
-            if ts and ts > now_ts + 86400:  # 未来时间（时区写错）按现在算
+            if ts and ts > now_ts:  # 发布时间在未来（时区写错等）按当前时间处理
                 ts = now_ts
             if ts and ts < now_ts - window:
                 continue
@@ -87,7 +92,8 @@ def run_daily(data_dir: Path, cfg: dict, getter: Getter = http_get, now=None) ->
     print(f"[+] fetched ok={len(ok)} failed={len(failed)} in {time.time() - t0:.0f}s")
 
     seen = Seen(data_dir / "state" / "seen.tsv")
-    items = build_items(results, cfg, seen, now_ts, today)
+    existing = (load_json(docs / "feed" / f"{today}.json", {}) or {}).get("items", [])
+    items = build_items(results, cfg, seen, now_ts, today, existing)
     items = enrich(items, cfg)
     stats = {"feeds": len(feeds), "ok": len(ok), "failed": len(failed), "new": len(items)}
     day_obj = write_day(docs, today, items, stats, cfg, updated)
