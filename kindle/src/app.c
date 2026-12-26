@@ -521,6 +521,11 @@ static void rb_ensure(RB *b, int line_h) {
     if (b->pg && b->y + line_h > b->bottom && b->pg->n > 0) rb_newpage(b);
 }
 
+/* 一行文字的基线 y（设计单位）：行顶 top_u、行高 line_h_u、字号 px_u */
+static int line_baseline_u(int top_u, int line_h_u, int px_u) {
+    return top_u + line_h_u / 2 + (int)lroundf((float)px_u * 0.35f);
+}
+
 static void rb_add_wrapped(RB *b, const char *text, int px_u, int bold, int gray, int line_h_u,
                            int gap_after_u) {
     App *a = b->a;
@@ -539,7 +544,7 @@ static void rb_add_wrapped(RB *b, const char *text, int px_u, int bold, int gray
         ln.type = 0;
         ln.text = xstrdup(wl.lines[i]);
         ln.x = PAGE_M;
-        ln.y = b->y + line_h_u / 2 + (int)lroundf((float)px_u * 0.35f);
+        ln.y = line_baseline_u(b->y, line_h_u, px_u);
         ln.px = px;
         ln.bold = bold;
         ln.gray = gray;
@@ -2193,15 +2198,12 @@ static void draw_reader(App *a) {
                 canvas_hline(c, ui_u(ui, (float)ln->x), ui_u(ui, (float)(ln->x + ln->w)) - 1,
                              ui_u(ui, (float)ln->y), ln->gray);
             } else if (ln->type == 3 && draw_keed_image(a, ln) != 0) {
-                /* keed: 票 14 解码失败：这一块就地改成「[图]」文字行（之后不再重复解码） */
+                /* keed: 票 14 解码失败：排版数据不动，在块顶按正文字号画一行「[图]」 */
                 fprintf(stderr, "newsreader: 精读图片解码失败，显示 [图]：%s\n", ln->text ? ln->text : "");
                 int px_u = (int)lroundf((float)ln->px / ui->s);
-                free(ln->text);
-                ln->text = xstrdup("[\xE5\x9B\xBE]");
-                ln->type = 0;
-                ln->y += ln->line_h / 2 + (int)lroundf((float)px_u * 0.35f);
-                font_draw(c, a->font, ui_u(ui, (float)ln->x), ui_u(ui, (float)ln->y), ln->text,
-                          (int)strlen(ln->text), ln->px, ln->bold, ln->gray);
+                int base = line_baseline_u(ln->y, ln->line_h, px_u);
+                font_draw(c, a->font, ui_u(ui, (float)ln->x), ui_u(ui, (float)base), KEED_IMAGE_TEXT,
+                          (int)strlen(KEED_IMAGE_TEXT), ln->px, ln->bold, ln->gray);
             }
         }
     }

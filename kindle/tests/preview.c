@@ -712,6 +712,22 @@ static void image_origin(const App *a, const RLine *ln, int *x0, int *y0) {
 
 static int canvas_at(const App *a, int x, int y) { return a->canvas.px[(size_t)y * a->canvas.w + x]; }
 
+/* keed: 画布矩形区域里有没有墨色像素（< 128，文字笔画） */
+static int region_has_ink(const App *a, int x, int y, int w, int h) {
+    for (int yy = y; yy < y + h; yy++)
+        for (int xx = x; xx < x + w; xx++)
+            if (xx >= 0 && yy >= 0 && xx < a->canvas.w && yy < a->canvas.h && canvas_at(a, xx, yy) < 128) return 1;
+    return 0;
+}
+
+/* keed: 解码失败的图片块在画布上画成了「[图]」文字：块顶起一行高的正文左侧有文字笔画、图片中间没有像素 */
+static int image_block_drawn_as_text(const App *a, const RLine *ln) {
+    int x0 = 0, y0 = 0;
+    image_origin(a, ln, &x0, &y0);
+    int line_px = (int)lroundf((float)ln->line_h * a->ui.s);
+    return region_has_ink(a, 0, y0, x0 > 0 ? x0 : 1, line_px) && canvas_at(a, x0 + ln->img_dw / 2, y0 + ln->img_dh * 3 / 4) == 255;
+}
+
 static int hit_overlap(const Hit *p, const Hit *q) {
     return p->x < q->x + q->w && q->x < p->x + p->w && p->y < q->y + q->h && q->y < p->y + p->h;
 }
@@ -1616,18 +1632,16 @@ int main(int argc, char **argv) {
             pc.capture = 1;
             pc.label = "keed_img_broken";
             while (p2 >= 0 && app.reader_page < p2) app_key(&app, APP_KEY_RIGHT);
-            CHECK(app.screen == SCREEN_READER && reader_image_page(&app, 2, NULL) < 0 && page_has_line(&app, p2, "[图]"),
-                  "截断的 2.png 渲染时解码失败：就地退回「[图]」文字，不崩溃");
-            int blank = 1;
-            if (p2 >= 0)
-                for (int k = 0; k < app.rpages[p2].n; k++)
-                    if (app.rpages[p2].lines[k].type == 3) blank = 0;
-            CHECK(blank && canvas_at(&app, 160 + 360, (int)lroundf((float)page_line_y(&app, p2, "[图]") * app.ui.s) + 240) == 255,
-                  "解码失败的位置没有画出图片像素");
+            CHECK(app.screen == SCREEN_READER && p2 >= 0 && reader_image_page(&app, 2, &im2) == p2 && im2 &&
+                      im2->img_dw == 480 && im2->img_dh == 320,
+                  "截断的 2.png 渲染时解码失败：不改动排版数据（仍是同一个图片块），不崩溃");
+            CHECK(im2 && image_block_drawn_as_text(&app, im2),
+                  "解码失败的图片块画成「[图]」文字，没有画出图片像素");
             pc.capture = 0;
             app_key(&app, APP_KEY_LEFT);
             app_key(&app, APP_KEY_RIGHT);
-            CHECK(app.reader_page == p2 && page_has_line(&app, p2, "[图]"), "翻回来再画也保持「[图]」，不重复解码");
+            CHECK(app.reader_page == p2 && reader_image_page(&app, 2, &im2) == p2 && im2 && image_block_drawn_as_text(&app, im2),
+                  "翻回来再画仍显示「[图]」文字");
             tap_u(&app, &pc, "keed_img_broken_list", 80, 30);
             tap_u(&app, &pc, "keed_img_broken_home", 80, 30);
             CHECK(app.screen == SCREEN_HOME, "坏图测试后回到书架");

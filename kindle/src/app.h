@@ -76,7 +76,7 @@ typedef struct {
     int bg;
     /* keed: 票 14 图片块（type 3）：text 是缓存里的 PNG 路径，y 是块顶（设计单位）；
      * img_n/img_w/img_h 是占位 [图:N WxH] 里的编号和宽高，img_dw/img_dh 是画到屏幕上的像素尺寸。
-     * px/bold/line_h 是正文字号，渲染时解码失败就地改成「[图]」文字行。 */
+     * px/bold/line_h 是正文字号：渲染时解码失败就在块顶按这个字号画「[图]」（不改动排版数据）。 */
     int img_n, img_w, img_h, img_dw, img_dh;
 } RLine;
 
