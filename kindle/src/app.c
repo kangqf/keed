@@ -1,6 +1,6 @@
 /* 新闻 · 原生 Kindle 应用 —— 状态机、网络取数、分页排版与界面渲染 */
 #include "app.h"
-#include "keed_cache.h"
+#include "keed_cache.h" /* keed: 精读本地缓存 */
 #include "util.h"
 
 #include <math.h>
@@ -242,7 +242,7 @@ static void ensure_doc_title(Doc *doc, const Item *item) {
     }
 }
 
-/* keed 精读全文：请求 <站点根>/a/<id>.json，能解析（v=1 且有段落）才写进本地缓存。
+/* keed: 精读全文：请求 <站点根>/a/<id>.json，能解析（v=1 且有段落）才写进本地缓存。
  * doc 非 NULL 时把解析结果交给调用者，否则只是同步时预下载。 */
 static int download_keed_article(App *a, const Item *item, Doc *doc, char **err) {
     HttpRequest req;
@@ -262,7 +262,7 @@ static int download_keed_article(App *a, const Item *item, Doc *doc, char **err)
     return rc;
 }
 
-/* 打开精读全文：先读本地缓存（paras 直接成为段落，不经过 HTML 清洗），缓存没有或读坏了再请求 */
+/* keed: 打开精读全文：先读本地缓存（paras 直接成为段落，不经过 HTML 清洗），缓存没有或读坏了再请求 */
 static int load_keed_article(App *a, const Item *item, Doc *doc, char **err) {
     size_t len = 0;
     char *body = keed_cache_load_article(a->home, item->id, &len);
@@ -278,7 +278,7 @@ static int load_keed_article(App *a, const Item *item, Doc *doc, char **err) {
     return download_keed_article(a, item, doc, err);
 }
 
-/* keed 精读同步：拉待读列表 → 依次下载本地还没有的全文（progress 时加载提示显示「同步 i/N」，
+/* keed: 精读同步：拉待读列表 → 依次下载本地还没有的全文（progress 时加载提示显示「同步 i/N」，
  * 每下载完一篇刷新一次）→ 保存最新列表 → 删掉列表里已经没有的全文缓存。
  * 返回 0 成功（*fails = 下载失败的篇数，这些文章打开时再请求）；拉取/解析列表失败返回 -1；
  * 数据版本不兼容返回 KEED_ERR_VERSION。失败时缓存原样不动。 */
@@ -324,7 +324,7 @@ static int keed_sync(App *a, int progress, ItemList *out, int *fails, char **err
     return 0;
 }
 
-/* 读缓存里的待读列表（拉取失败时退回用）；没有缓存或缓存不可用返回 -1 */
+/* keed: 读缓存里的待读列表（拉取失败时退回用）；没有缓存或缓存不可用返回 -1 */
 static int keed_cached_list(App *a, ItemList *out) {
     size_t len = 0;
     char *body = keed_cache_load_list(a->home, &len);
@@ -339,6 +339,7 @@ static int keed_cached_list(App *a, ItemList *out) {
 /* 加载一篇文章正文；成功返回 0，失败返回 -1 并填 *err（调用者 free） */
 static int load_detail(App *a, const Item *item, Doc *doc, char **err) {
     const char *kind = item->kind ? item->kind : "";
+    /* keed: 精读条目走本地缓存 / 全文 JSON */
     if (strcmp(kind, "keed") == 0) return load_keed_article(a, item, doc, err);
     if (strcmp(kind, "offline") == 0) {
         const char *base = (item->offline_base && *item->offline_base) ? item->offline_base : item->id;
@@ -890,11 +891,11 @@ static void offline_to_items(App *a) {
 /* 动作                                                                  */
 /* ------------------------------------------------------------------ */
 
-static void open_keed(App *a, int from);
+static void open_keed(App *a, int from); /* keed */
 
 static void open_feed(App *a, const Feed *feed, int from) {
     if (!feed) return;
-    if (feed->mode == FEED_KEED) {
+    if (feed->mode == FEED_KEED) { /* keed: 精读走自己的同步流程 */
         open_keed(a, from);
         return;
     }
@@ -950,7 +951,7 @@ static void open_feed(App *a, const Feed *feed, int from) {
     app_render(a);
 }
 
-/* 进入 keed 精读：同步缓存后显示列表；拉取失败改用缓存里的列表；版本不兼容只提示升级 */
+/* keed: 进入精读：同步缓存后显示列表；拉取失败改用缓存里的列表；版本不兼容只提示升级 */
 static void open_keed(App *a, int from) {
     const Feed *feed = sources_keed_feed();
     reset_list_cache(a);
@@ -1056,6 +1057,7 @@ static void open_article(App *a, int idx) {
     if (idx < 0 || idx >= a->items.n) return;
     Item *item = &a->items.v[idx];
     const char *kind = item->kind ? item->kind : "";
+    /* keed: 精读全文已缓存时不需要联网，不弹加载提示 */
     int needs_net = strcmp(kind, "tt_micro") != 0 && strcmp(kind, "offline") != 0 &&
                     !(strcmp(kind, "keed") == 0 && keed_cache_has_article(a->home, item->id));
     if (needs_net) {
@@ -1431,7 +1433,7 @@ static void app_dispatch(App *a, int action, int arg) {
             }
             open_offline_list(a);
             return;
-        case ACT_OPEN_KEED:
+        case ACT_OPEN_KEED: /* keed */
             open_feed(a, sources_keed_feed(), 0);
             return;
         case ACT_QUIT:
@@ -1486,13 +1488,14 @@ static int line_px(const Ui *ui, float u, int min_px) {
     return t < min_px ? min_px : t;
 }
 
-/* 书架：5 张卡片（keed · 精读 + 腾讯/头条各 2 张）从 HOME_CARD_TOP 起每张占 HOME_CARD_STEP，
+/* keed: 书架：5 张卡片（keed · 精读 + 腾讯/头条各 2 张）从 HOME_CARD_TOP 起每张占 HOME_CARD_STEP，
  * 离线文章区紧随其后。按 600×800 设计单位排布，PW3（约 600×810）上离线区至少还能放 1 条。 */
 #define HOME_CARD_TOP 146
 #define HOME_CARD_H 84
 #define HOME_CARD_STEP 94
 #define HOME_CARD_N 5
 
+/* keed: 精读卡片副标题 */
 void app_keed_card_sub(const App *a, char *buf, size_t cap) {
     if (a->keed_count < 0) snprintf(buf, cap, "安全资讯精读 · 点按同步待读列表");
     else snprintf(buf, cap, "待读 %d 篇 · 安全资讯精读", a->keed_count);
@@ -1503,6 +1506,7 @@ static void draw_card(App *a, int y, const char *badge, const char *title, const
                       int action, int arg) {
     Canvas *c = &a->canvas;
     Ui *ui = &a->ui;
+    /* keed: 卡片高度 92 → HOME_CARD_H，徽标垂直居中，文字随之上移 */
     int x = PAGE_M, w = CONTENT_W, h = HOME_CARD_H;
     canvas_round_frame(c, ui_u(ui, (float)x), ui_u(ui, (float)y), ui_u(ui, (float)w),
                        ui_u(ui, (float)h), ui_u(ui, 16), line_px(ui, 1.0f, 1), G_LINE);
@@ -1531,6 +1535,7 @@ static void draw_home(App *a) {
     sources_qq_sections(&qq_secs);
     sources_tt_sections(&tt_secs);
     char sub[128];
+    /* keed: 最上方加精读卡片，原有 4 张卡片和离线区下移（步长 104 → HOME_CARD_STEP） */
     int y = HOME_CARD_TOP;
     app_keed_card_sub(a, sub, sizeof(sub));
     draw_card(a, y, "精", "keed · 精读", sub, ACT_OPEN_KEED, 0);
@@ -1552,7 +1557,8 @@ static void draw_home(App *a) {
     ui_text_right(ui, 556, oy + 28, cnt, -1, 18, 0, G_MUTED);
     canvas_hline(c, ui_u(ui, (float)PAGE_M), ui_u(ui, 556.0f) - 1, ui_u(ui, (float)(oy + 42)),
                  G_LINE);
-    add_hit(a, 20, oy, 560, 48, ACT_OFFLINE_ALL, 0); /* 点「离线文章 N 篇」标题行同「查看全部」 */
+    /* keed: 离线区可能只剩 1 条的位置，点「离线文章 N 篇」标题行同「查看全部」 */
+    add_hit(a, 20, oy, 560, 48, ACT_OFFLINE_ALL, 0);
     int list_top = oy + 54;
     if (a->offline.n == 0) {
         a_text(a, PAGE_M, list_top + 36, "还没有离线文章，阅读时点「保存离线」即可收藏", 20, 0, G_MUTED);
@@ -2188,7 +2194,7 @@ void app_init(App *a, int w, int h, Font *font, const char *home, FetchFn fetch,
     a->need_full = 0;
     a->reader_index = -1;
     a->panel_hit_start = -1;
-    a->keed_count = -1;
+    a->keed_count = -1; /* keed */
     itemlist_init(&a->items);
     doc_init(&a->rdoc);
     offline_list_init(&a->offline);
@@ -2225,7 +2231,7 @@ void app_start(App *a) {
     a->reader_panel = 0;
     a->offline_loaded = 0;
     app_reload_offline(a);
-    /* 书架 keed 卡片的篇数直接取本地缓存的待读列表（没有缓存仍是 -1：提示点按同步） */
+    /* keed: 书架精读卡片的篇数直接取本地缓存的待读列表（没有缓存仍是 -1：提示点按同步） */
     a->keed_count = keed_cache_count(a->home);
     a->screen = SCREEN_HOME;
     a->modal = 0;
@@ -2280,7 +2286,7 @@ void app_tick(App *a) {
     char *err = NULL;
     int frc;
     if (a->feed->mode == FEED_KEED) {
-        /* 精读：静默走同一套同步（下载新全文、清理、保存列表），不弹加载提示 */
+        /* keed: 精读静默走同一套同步（下载新全文、清理、保存列表），不弹加载提示 */
         int fails = 0;
         frc = keed_sync(a, 0, &out, &fails, &err);
     } else {
@@ -2297,7 +2303,7 @@ void app_tick(App *a) {
         return;
     }
     int keep_page = a->list_page;
-    if (a->feed->mode == FEED_KEED) a->keed_count = out.n;
+    if (a->feed->mode == FEED_KEED) a->keed_count = out.n; /* keed */
     itemlist_free(&a->items);
     a->items = out;
     a->cursor = next;

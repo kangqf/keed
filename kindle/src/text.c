@@ -637,7 +637,7 @@ int text_parse_toutiao_micro(const Item *item, Doc *doc, char **err) {
 }
 
 /* ------------------------------------------------------------------ */
-/* keed 精读全文                                                         */
+/* keed: 精读全文                                                        */
 /* ------------------------------------------------------------------ */
 
 static void keed_take_str(char **dst, const JVal *o, const char *key) {
@@ -651,20 +651,10 @@ static void keed_take_str(char **dst, const JVal *o, const char *key) {
 int text_parse_keed_article(const char *json, size_t len, const Item *item, Doc *doc, char **err) {
     if (err) *err = NULL;
     doc_init(doc);
-    char *jerr = NULL;
-    JVal *root = json_parse(json ? json : "", len, &jerr);
-    free(jerr);
-    if (root && root->type == JSON_OBJ && !sources_keed_version_ok(root)) {
-        json_free(root);
-        if (err) *err = xstrdup(KEED_MSG_VERSION);
-        return KEED_ERR_VERSION;
-    }
-    const JVal *paras = root && root->type == JSON_OBJ ? json_obj_get(root, "paras") : NULL;
-    if (!paras || paras->type != JSON_ARR) {
-        json_free(root);
-        if (err) *err = xstrdup("全文格式不正确");
-        return -1;
-    }
+    const JVal *paras;
+    int rc;
+    JVal *root = sources_keed_parse_root(json, len, "paras", "全文格式不正确", &paras, &rc, err);
+    if (!root) return rc;
     for (size_t i = 0; i < json_len(paras); i++) {
         const JVal *p = json_arr_get(paras, i);
         if (!p || p->type != JSON_STR || !p->u.str.s[0]) continue;

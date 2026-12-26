@@ -4,7 +4,7 @@
 #   make test          解析/存储单元测试 + 启动/停止脚本测试 + 界面预览冒烟测试（输出 PNG 到 preview/）
 #   make preview       仅生成预览截图
 #   make test-san      ASan/UBSan 版本测试
-#   make keed-fixtures 从仓库根 tests/fixtures/reading 同步 keed 跨端样本到 tests/fixtures/keed
+#   make keed-fixtures （keed:）从仓库根 tests/fixtures/reading 同步 keed 跨端样本到 tests/fixtures/keed
 #                      （make test 第一步会校验两边一致，样本过期直接失败）
 #   make live-check    联网冒烟：用原生 HTTPS 客户端走真实接口（QQ 热榜/头条热榜/频道/正文/话题）
 #   make http-test     联网冒烟（等价 live-check，需先构建宿主机 mbedtls）
@@ -37,6 +37,7 @@ KINDLE_CFLAGS ?= -std=gnu11 -O2 -g -Wall -Wextra -march=armv7-a -mtune=cortex-a9
 KINDLE_DEFS ?=
 
 # 可移植核心（宿主机可编译、可测试）
+# keed: 加了 src/keed_cache.c
 PORTABLE_SRC := src/util.c src/json.c src/sources.c src/text.c src/canvas.c src/font.c \
                 src/ui.c src/store.c src/keed_cache.c src/net.c src/app.c
 # Kindle 平台层
@@ -63,6 +64,7 @@ build/test_core: tests/test_core.c $(PORTABLE_SRC) $(HEADERS) | build
 build/preview: tests/preview.c $(PORTABLE_SRC) $(HEADERS) | build
 	$(HOST_CC) $(HOST_CFLAGS) $(HOST_SAN) -Isrc tests/preview.c $(PORTABLE_SRC) $(HOST_LDLIBS) -o $@
 
+# keed: make test 第一步校验 keed 跨端样本
 test: keed-fixtures-check build/test_core build/preview
 	@mkdir -p preview
 	./build/test_core
@@ -73,6 +75,7 @@ test: keed-fixtures-check build/test_core build/preview
 test-scripts:
 	sh tests/test_scripts.sh
 
+# keed: 同步 / 校验跨端样本
 keed-fixtures:
 	sh scripts/sync_keed_fixtures.sh
 

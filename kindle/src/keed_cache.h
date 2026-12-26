@@ -1,4 +1,4 @@
-/* keed 精读本地缓存：<home>/keed/reading.json（最近一次拉到的待读列表原文）
+/* keed: 本文件整个是 keed 新增。精读本地缓存：<home>/keed/reading.json（最近一次拉到的待读列表原文）
  * 与 <home>/keed/a/<id>.json（全文原文）。与原有「离线文章」（<home>/offline）完全分开。
  * 写文件一律先写同目录 .tmp 再 rename，断电不会留下写了一半的缓存。
  * id 直接作文件名，只接受 sources_keed_id_ok 白名单（字母、数字、- 和 _，最长 64）。 */

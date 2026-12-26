@@ -602,7 +602,7 @@ static void test_request_no_cache(void) {
 }
 
 /* ------------------------------------------------------------------ */
-/* keed 精读：待读列表 / 全文 JSON（样本由 scripts/sync_keed_fixtures.sh 从仓库根同步）      */
+/* keed: 精读：待读列表 / 全文 JSON（样本由 scripts/sync_keed_fixtures.sh 从仓库根同步）     */
 /* ------------------------------------------------------------------ */
 
 static void test_keed_requests(void) {
@@ -787,7 +787,7 @@ static void test_keed_article(void) {
 }
 
 /* ------------------------------------------------------------------ */
-/* keed 精读本地缓存                                                     */
+/* keed: 精读本地缓存                                                    */
 /* ------------------------------------------------------------------ */
 
 static char *keed_tmp_home(char *tmpl) {
@@ -924,7 +924,7 @@ static void test_keed_cache_articles(void) {
     for (int i = 0; i < 3; i++) free(bodies[i]);
 }
 
-/* 数据版本不是 1：列表与全文都返回 KEED_ERR_VERSION，并提示升级（不当成普通格式错误） */
+/* keed: 数据版本不是 1：列表与全文都返回 KEED_ERR_VERSION，并提示升级（不当成普通格式错误） */
 static void test_keed_version(void) {
     const char *v2list = "{\"v\":2,\"updated\":\"2027-01-01 08:00\",\"items\":[{\"id\":\"abc123\",\"title\":\"t\"}]}";
     ItemList list;

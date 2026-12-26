@@ -1,3 +1,4 @@
+/* keed: 本文件整个是 keed 新增，接口说明见 keed_cache.h */
 #include "keed_cache.h"
 #include "util.h"
 

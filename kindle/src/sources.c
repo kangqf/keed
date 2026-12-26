@@ -119,11 +119,12 @@ static const Feed TT_FEEDS[] = {
 };
 #define TT_FEED_COUNT ((int)(sizeof(TT_FEEDS) / sizeof(TT_FEEDS[0])))
 
-/* keed 精读：单一数据源（不在腾讯/头条板块表里），由书架最上方的卡片进入 */
+/* keed: 精读：单一数据源（不在腾讯/头条板块表里），由书架最上方的卡片进入 */
 static const Feed KEED_FEED = {"keed", "keed", "精读", "keed · 精读", FEED_KEED, NULL};
 
 const Feed *sources_keed_feed(void) { return &KEED_FEED; }
 
+/* keed: 精读站点根（NEWSREADER_KEED_SITE > KEED_SITE_DEFAULT），去掉末尾斜杠 */
 const char *sources_keed_site(void) {
     static char buf[512];
     const char *env = getenv("NEWSREADER_KEED_SITE");
@@ -155,7 +156,7 @@ const Feed *sources_tt_sections(int *n) {
 
 const Feed *sources_find(const char *key) {
     if (!key) return NULL;
-    if (strcmp(key, KEED_FEED.key) == 0) return &KEED_FEED;
+    if (strcmp(key, KEED_FEED.key) == 0) return &KEED_FEED; /* keed */
     for (int i = 0; i < QQ_FEED_COUNT; i++)
         if (strcmp(QQ_FEEDS[i].key, key) == 0) return &QQ_FEEDS[i];
     for (int i = 0; i < TT_FEED_COUNT; i++)
@@ -263,6 +264,7 @@ static void json_quote(Buf *b, const char *s) {
     buf_putc(b, '"');
 }
 
+/* keed: 待读列表与全文请求 */
 void sources_build_keed_list_request(HttpRequest *req) {
     memset(req, 0, sizeof(*req));
     snprintf(req->method, sizeof(req->method), "GET");
@@ -282,7 +284,7 @@ void sources_build_keed_article_request(const Item *item, HttpRequest *req) {
 void sources_build_request(const Feed *feed, const Cursor *cur, HttpRequest *req) {
     memset(req, 0, sizeof(*req));
     if (!feed) return;
-    if (feed->mode == FEED_KEED) {
+    if (feed->mode == FEED_KEED) { /* keed */
         sources_build_keed_list_request(req);
         return;
     }
@@ -715,7 +717,7 @@ int sources_parse_toutiao_channel(const char *body, size_t len, ItemList *out, C
 }
 
 /* ------------------------------------------------------------------ */
-/* keed 精读 · 待读列表                                                   */
+/* keed: 精读 · 待读列表                                                  */
 /* ------------------------------------------------------------------ */
 
 static char *keed_str(const JVal *o, const char *key) {
@@ -723,7 +725,7 @@ static char *keed_str(const JVal *o, const char *key) {
     return xstrdup(s ? s : "");
 }
 
-/* id 会拼进全文地址（以及后续的本地缓存文件名），只接受字母、数字、- 和 _ */
+/* keed: id 会拼进全文地址（以及本地缓存文件名），只接受字母、数字、- 和 _ */
 int sources_keed_id_ok(const char *id) {
     if (!id || !*id || strlen(id) > 64) return 0;
     for (const char *p = id; *p; p++) {
@@ -735,26 +737,43 @@ int sources_keed_id_ok(const char *id) {
     return 1;
 }
 
-int sources_keed_version_ok(const JVal *root) {
+/* keed: 根对象里 v 是否为 KEED_DATA_VERSION */
+static int keed_version_ok(const JVal *root) {
     const JVal *v = root && root->type == JSON_OBJ ? json_obj_get(root, "v") : NULL;
     return v && v->type == JSON_NUM && v->u.num.d == (double)KEED_DATA_VERSION;
 }
 
-int sources_parse_keed_list(const char *body, size_t len, ItemList *out, char **err) {
+/* keed: 待读列表与全文共用的解析样板——解析 JSON → 校验 v==1 → 检查 field 是数组 */
+JVal *sources_keed_parse_root(const char *body, size_t len, const char *field, const char *bad_msg,
+                              const JVal **arr, int *rc, char **err) {
+    *arr = NULL;
     char *jerr = NULL;
     JVal *root = json_parse(body ? body : "", len, &jerr);
     free(jerr);
-    if (root && root->type == JSON_OBJ && !sources_keed_version_ok(root)) {
+    if (root && root->type == JSON_OBJ && !keed_version_ok(root)) {
         json_free(root);
         set_err(err, KEED_MSG_VERSION);
-        return KEED_ERR_VERSION;
+        *rc = KEED_ERR_VERSION;
+        return NULL;
     }
-    const JVal *items = root && root->type == JSON_OBJ ? json_obj_get(root, "items") : NULL;
-    if (!items || items->type != JSON_ARR) {
+    const JVal *a = root && root->type == JSON_OBJ ? json_obj_get(root, field) : NULL;
+    if (!a || a->type != JSON_ARR) {
         json_free(root);
-        set_err(err, "待读列表格式不正确");
-        return -1;
+        set_err(err, bad_msg);
+        *rc = -1;
+        return NULL;
     }
+    *arr = a;
+    *rc = 0;
+    return root;
+}
+
+/* keed: 待读列表 → 条目 kind="keed" */
+int sources_parse_keed_list(const char *body, size_t len, ItemList *out, char **err) {
+    const JVal *items;
+    int rc;
+    JVal *root = sources_keed_parse_root(body, len, "items", "待读列表格式不正确", &items, &rc, err);
+    if (!root) return rc;
     for (size_t i = 0; i < json_len(items); i++) {
         const JVal *o = json_arr_get(items, i);
         if (!o || o->type != JSON_OBJ) continue;
@@ -832,7 +851,7 @@ int sources_parse_page(const Feed *feed, const char *body, size_t len, const Cur
             if (next) *next = nxt;
             return 0;
         }
-        case FEED_KEED:
+        case FEED_KEED: /* keed */
             return sources_parse_keed_list(body, len, out, err);
         default:
             set_err(err, "未知来源");
