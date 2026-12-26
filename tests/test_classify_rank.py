@@ -1,6 +1,8 @@
 """票 02：两层分类、highlight 与排序、当天网页分组（都通过 run_daily 验证）。"""
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from pathlib import Path
 
 from crawler.daily import run_daily
@@ -100,7 +102,8 @@ def test_day_page_groups_by_category_hides_empty_and_links_mark_issue(env):
     assert pos == sorted(pos)
     assert page.index("SSRF in FooApp") < page.index("Kubernetes escape") < page.index("Diary")
     for it in day["items"]:
-        assert f"issues/new?labels=read&amp;title=read%3A%20{it['id']}" in page
+        # 📖 预填标题带上文章标题，新建 issue 页不再只显示一串 ID
+        assert f"issues/new?labels=read&amp;title=read%3A%20{it['id']}%20{quote(it['title'], safe='')}" in page
 
 
 def test_only_recent_year_cves_are_highlighted(env):

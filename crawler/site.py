@@ -15,8 +15,18 @@ def rank_key(it: dict, long_chars: int):
     return (0 if it.get("hot") else 1, 0 if it.get("len", 0) >= long_chars else 1, -(it.get("ts") or 0))
 
 
-def mark_url(repo: str, item_id: str) -> str:
-    return f"https://github.com/{repo}/issues/new?labels=read&title=" + quote(f"read: {item_id}")
+MARK_TITLE_MAX = 120   # 预填 issue 标题里文章标题的最大字符数（m.html 脚本里同一个值）
+TITLE_INDEX_DAYS = 14  # docs/titles/ 分片覆盖最近多少天（推送端最多回看 7 天）
+
+
+def mark_title(item_id: str, title: str = "") -> str:
+    """精读 issue 的标题：`read: <id> <文章标题>`。工作流只认前面的 id，后面的标题方便在新建页一眼看出是哪篇。"""
+    t = " ".join((title or "").split())[:MARK_TITLE_MAX]
+    return f"read: {item_id} {t}".rstrip()
+
+
+def mark_url(repo: str, item_id: str, title: str = "") -> str:
+    return f"https://github.com/{repo}/issues/new?labels=read&title=" + quote(mark_title(item_id, title), safe="")
 
 
 def dump_json(path: Path, obj) -> None:
@@ -89,6 +99,7 @@ def write_index(docs: Path, cfg: dict, updated: str) -> dict:
     (docs / ".nojekyll").write_text("", encoding="utf-8")
     _write_index_html(docs, idx)
     write_mark_page(docs, cfg.get("repo", ""))
+    write_title_index(docs)
     return idx
 
 
@@ -134,7 +145,7 @@ def write_day_html(docs: Path, day_obj: dict, cfg: dict) -> None:
             parts.append(
                 f'<li>{fire}<a href="{html.escape(it["url"])}" target="_blank" rel="noopener">'
                 f'{html.escape(it["title"])}</a>'
-                f'<a class="mark" href="{html.escape(mark_url(repo, it["id"]))}" target="_blank" title="标记精读">📖</a>'
+                f'<a class="mark" href="{html.escape(mark_url(repo, it["id"], it["title"]))}" target="_blank" title="标记精读">📖</a>'
                 f'<div class="m">{html.escape(meta)}</div></li>'
             )
         parts.append("</ul>")
@@ -177,14 +188,30 @@ def write_health(docs: Path, health: dict) -> None:
     (docs / "health.html").write_text(html_page("keed · 抓取健康", body), encoding="utf-8")
 
 
+def write_title_index(docs: Path, days: int = TITLE_INDEX_DAYS) -> None:
+    """docs/titles/<id 首字符>.json：最近 days 天文章的 id → 标题，供 m.html 预填 issue 标题。
+
+    按 id 首个十六进制字符分 16 片（每片几十 KB），手机上跳转只需取一个小文件。空分片也写，保证 m.html 取到的是 200。
+    """
+    shards: dict[str, dict[str, str]] = {c: {} for c in "0123456789abcdef"}
+    for p in sorted((docs / "feed").glob("*.json"), reverse=True)[:days]:
+        for it in (load_json(p, {}) or {}).get("items", []):
+            iid = it.get("id", "")
+            if len(iid) == 12 and iid[0] in shards:
+                shards[iid[0]].setdefault(iid, it.get("title", ""))
+    for c, titles in shards.items():
+        dump_json(docs / "titles" / f"{c}.json", {"v": SCHEMA_VERSION, "titles": titles})
+
+
 def write_mark_page(docs: Path, repo: str) -> None:
     """docs/m.html：📖 短链接 <site>/m.html#<id> 的静态跳转页。
 
-    推送端的消息里放这个短地址，不放很长的 issue 地址。脚本从锚点取 id，必须是 12 位十六进制，
-    合法就跳到预填好 labels=read、标题 `read: <id>` 的新建 issue 页（与 mark_url 相同），否则只显示说明。
+    推送端的消息里放这个短地址，不放很长的 issue 地址。脚本从锚点取 id，必须是 12 位十六进制，否则只显示说明。
+    合法时先到 titles/<首字符>.json 查文章标题（最多等 2.5 秒），再跳到预填 labels=read、
+    标题 `read: <id> <文章标题>` 的新建 issue 页（与 mark_title 相同规则）；查不到或失败就只带 id。
     """
-    prefix = mark_url(repo, "")  # …&title=read%3A%20，后面接 id
-    js_prefix = json.dumps(prefix).replace("<", "\\u003c")
+    base = f"https://github.com/{repo}/issues/new?labels=read&title="
+    js_base = json.dumps(base).replace("<", "\\u003c")
     body = (
         '<h1>keed · 标记精读</h1>'
         '<p id="msg" class="sub">正在跳转到 GitHub 新建精读 issue…</p>'
@@ -196,9 +223,18 @@ def write_mark_page(docs: Path, repo: str) -> None:
         "if(!/^[0-9a-fA-F]{12}$/.test(id)){"
         'msg.textContent="链接无效：锚点里的文章 ID 应为 12 位十六进制（形如 m.html#e1962df21aa4），这里不跳转。";'
         "return;}"
-        f"var url={js_prefix}+id.toLowerCase();"
-        'var go=document.getElementById("go");go.setAttribute("href",url);go.removeAttribute("hidden");'
-        "location.replace(url);"
+        "id=id.toLowerCase();var done=false;"
+        "function go(title){if(done)return;done=true;"
+        'var t=String(title||"").replace(/\\s+/g," ").trim().slice(0,' + str(MARK_TITLE_MAX) + ');'
+        f'var url={js_base}+encodeURIComponent(t?"read: "+id+" "+t:"read: "+id);'
+        'var a=document.getElementById("go");a.setAttribute("href",url);a.removeAttribute("hidden");'
+        "location.replace(url);}"
+        'if(typeof fetch!=="function"){go("");return;}'
+        'setTimeout(function(){go("");},2500);'
+        'fetch("titles/"+id.charAt(0)+".json",{cache:"no-store"})'
+        ".then(function(r){return r.ok?r.json():null;})"
+        ".then(function(d){go(d&&d.titles&&d.titles[id]);})"
+        '.catch(function(){go("");});'
         "})();</script>"
     )
     page = html_page("keed · 标记精读", body).replace("<head>", '<head><meta name="robots" content="noindex">', 1)
