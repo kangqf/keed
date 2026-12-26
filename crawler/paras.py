@@ -3,15 +3,20 @@
 普通段落、小标题（■ ）、列表项（• ）、代码块（每行缩进 4 个空格）、图片（[图]）、
 引用（> ）、表格（每行一段，单元格用 ` | ` 连接）；单篇最多 60KB（UTF-8），超出截断并追加提示。
 
-图片段落是 ImageRef：值仍是 "[图]"（下载失败时原样写出），url 属性是要下载的图片地址（已按文章地址补全）。
-精读处理按出现顺序下载，成功的换成 `[图:N WxH]`（票 13）。
+图片段落是 ImageRef（url 是要下载的图片地址，已按文章地址补全），其余段落都是 str。
+精读处理按出现顺序下载，成功的换成 `[图:N WxH]`，失败的写 IMG（票 13）。
+
+图片占位的格式（IMG、img_placeholder、IMG_MARK）只在这里定义，精读处理和测试都从这里引用。
 """
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
+
+from .images import MAX_HEIGHT, MAX_WIDTH
 
 _WS = re.compile(r"\s+")
 _SKIP = {"script", "style", "noscript", "template", "iframe", "svg", "head", "button", "form"}
@@ -23,18 +28,23 @@ _BLOCK = {
 }
 
 
+# ---- 图片占位（spec「数据约定」）：保存成功的写 `[图:N WxH]`，没保存的写 `[图]`
 IMG = "[图]"
+IMG_MARK = re.compile(r"^\[图:(\d+) (\d+)x(\d+)\]$")
+IMAGE_MAX_COUNT = 20     # 每篇最多保存的图片数
+TOO_MANY_IMAGES = f"（图片过多，每篇最多保存 {IMAGE_MAX_COUNT} 张，后面的图片见原文）"
 
 
-class ImageRef(str):
-    """图片段落：字符串值是 "[图]"，url 是图片地址（绝对地址）。"""
+def img_placeholder(n: int, w: int, h: int) -> str:
+    """第 n 张保存成功的图（PNG 宽 w、高 h）的段落占位。"""
+    return f"[图:{n} {w}x{h}]"
+
+
+@dataclass(frozen=True)
+class ImageRef:
+    """图片段落：url 是要下载的图片地址（绝对地址）。"""
 
     url: str
-
-    def __new__(cls, url: str) -> "ImageRef":
-        obj = super().__new__(cls, IMG)
-        obj.url = url
-        return obj
 
 
 def _largest_in_srcset(srcset: str) -> str:
@@ -63,7 +73,20 @@ def _img_url(img: Tag, base: str) -> str:
     return ""
 
 
+def _is_data_uri_only(img: Tag) -> bool:
+    """没有真实地址、只有 data: URI 的图（内联图片）。"""
+    return (img.get("src") or "").strip().lower().startswith("data:")
+
+
 MIN_SIDE = 64   # 宽和高都小于它的图（图标、表情）跳过
+MIN_HEIGHT = 24  # 高度小于它的图（分隔线等装饰）跳过
+
+
+def is_tiny(w: int | None, h: int | None) -> bool:
+    """图标、表情（宽高都小于 MIN_SIDE）或装饰线（高小于 MIN_HEIGHT）：不当正文图片。不知道的边按不小算。"""
+    if h is not None and h < MIN_HEIGHT:
+        return True
+    return w is not None and h is not None and w < MIN_SIDE and h < MIN_SIDE
 
 
 def _px(v) -> int | None:
@@ -72,11 +95,13 @@ def _px(v) -> int | None:
 
 
 def _skip_img(img: Tag, url: str) -> bool:
-    """SVG（按地址后缀）和 HTML 里标明宽高都小于 64 的图不下载。下载后才知道的 SVG / 小图由精读处理跳过。"""
-    if urlsplit(url).path.lower().endswith(".svg"):
+    """SVG（按地址后缀或 data:image/svg）和 HTML 里标明的小图 / 装饰线不下载。
+    下载后才知道的 SVG / 小图由精读处理跳过。"""
+    if url and urlsplit(url).path.lower().endswith(".svg"):
         return True
-    w, h = _px(img.get("width")), _px(img.get("height"))
-    return w is not None and h is not None and w < MIN_SIDE and h < MIN_SIDE
+    if not url and (img.get("src") or "").strip().lower().startswith("data:image/svg"):
+        return True
+    return is_tiny(_px(img.get("width")), _px(img.get("height")))
 
 
 def _norm(s: str) -> str:
@@ -108,13 +133,13 @@ def _is_inline(pre: Tag, text: str) -> bool:
 class _Builder:
     def __init__(self, base_url: str = "") -> None:
         self.base = base_url
-        self.paras: list[str] = []
+        self.paras: list[str | ImageRef] = []
         self.buf: list[str] = []
         self.prefix = ""
         self.quote = 0   # 所在 blockquote 的层数
 
-    def emit(self, text: str) -> None:
-        if self.quote and not text.startswith("    ") and text != IMG:
+    def emit(self, text: "str | ImageRef") -> None:
+        if self.quote and isinstance(text, str) and not text.startswith("    ") and text != IMG:
             text = "> " + text
         self.paras.append(text)
 
@@ -158,10 +183,10 @@ class _Builder:
                 self._code(text)
             elif name == "img":
                 url = _img_url(child, self.base)
-                if not url or _skip_img(child, url):
-                    continue   # 图标、表情、SVG、只有 data: 占位的图：不占段落，也不打断所在段落
+                if (not url and not _is_data_uri_only(child)) or _skip_img(child, url):
+                    continue   # 图标、表情、装饰线、SVG、没有地址的图：不占段落，也不打断所在段落
                 self.flush()
-                self.emit(ImageRef(url))
+                self.emit(ImageRef(url) if url else IMG)   # 只有 data: URI：不下载，保留 [图]
             elif name == "table":
                 self.flush()
                 self._table(child)
@@ -208,23 +233,40 @@ MAX_BYTES = 60 * 1024
 TRUNCATED = "……（全文超过 60KB，后面的内容已截断，完整内容请看原文链接）"
 
 
-# 图片段落按下载成功后最长的占位 `[图:20 1000x99999]` 计算，换成 `[图:N WxH]` 后也不会超出上限
-IMG_PLACEHOLDER_MAX = len("[图:20 1000x99999]".encode("utf-8"))
+# 图片段落按下载成功后最长的占位计算（编号、宽、高都取上限），换成 `[图:N WxH]` 后也不会超出上限
+IMG_PLACEHOLDER_MAX = len(img_placeholder(IMAGE_MAX_COUNT, MAX_WIDTH, MAX_HEIGHT).encode("utf-8"))
 
 
-def _size(p: str) -> int:
+def _size(p: "str | ImageRef") -> int:
     return IMG_PLACEHOLDER_MAX if isinstance(p, ImageRef) else len(p.encode("utf-8"))
 
 
-def truncate(paras: list[str], max_bytes: int = MAX_BYTES) -> list[str]:
-    """段落 UTF-8 字节总数不超过 max_bytes（含截断提示）。超出时整段保留到放不下为止，
-    放不下的那一段按字符截短（图片段落不截），最后追加一段截断提示。"""
-    if sum(_size(p) for p in paras) <= max_bytes:
-        return paras
-    budget = max_bytes - len(TRUNCATED.encode("utf-8"))
-    out: list[str] = []
+_NOTE_SIZE = len(TOO_MANY_IMAGES.encode("utf-8"))
+
+
+def _sizes(paras: "list[str | ImageRef]") -> list[int]:
+    """每段的预算字节数。第 IMAGE_MAX_COUNT+1 张图起会超出每篇上限，精读处理会在超出的第一张后面
+    插一段 TOO_MANY_IMAGES，这段说明的字节数算在第 IMAGE_MAX_COUNT+1 张图上。"""
+    out, n_img = [], 0
     for p in paras:
         n = _size(p)
+        if isinstance(p, ImageRef):
+            n_img += 1
+            if n_img == IMAGE_MAX_COUNT + 1:
+                n += _NOTE_SIZE
+        out.append(n)
+    return out
+
+
+def truncate(paras: "list[str | ImageRef]", max_bytes: int = MAX_BYTES) -> "list[str | ImageRef]":
+    """段落 UTF-8 字节总数不超过 max_bytes（含截断提示和精读处理之后会加的「图片过多」说明）。
+    超出时整段保留到放不下为止，放不下的那一段按字符截短（图片段落不截），最后追加一段截断提示。"""
+    sizes = _sizes(paras)
+    if sum(sizes) <= max_bytes:
+        return paras
+    budget = max_bytes - len(TRUNCATED.encode("utf-8"))
+    out: list[str | ImageRef] = []
+    for p, n in zip(paras, sizes):
         if n <= budget:
             out.append(p)
             budget -= n
@@ -239,7 +281,7 @@ def truncate(paras: list[str], max_bytes: int = MAX_BYTES) -> list[str]:
     return out
 
 
-def html_to_paras(html: str, max_bytes: int = MAX_BYTES, base_url: str = "") -> list[str]:
+def html_to_paras(html: str, max_bytes: int = MAX_BYTES, base_url: str = "") -> "list[str | ImageRef]":
     """把一段 HTML 转成段落数组（单篇最多 max_bytes 字节）；空输入返回空列表。
     base_url 是文章地址，用来补全图片的相对地址。"""
     if not html or not html.strip():

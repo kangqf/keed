@@ -61,7 +61,8 @@ typedef struct {
 #define KEED_NEW_ID "0a1b2c3d4e5f"
 #define KEED_NEW_TITLE "某路由器预授权 RCE 复现"
 #define KEED_NOFULL_ID "e1e2e3e4e5e6"
-/* keed: 票 14 回放用的大图文章：1.png 是运行时生成的 300x1500（比一页高，要单独占一页），2.png 站点上没有（404） */
+/* keed: 票 14 回放用的大图文章：1.png 是运行时生成的 300x1500（比一页高，要单独占一页），2.png 站点上没有（404）；
+ * 3.png（1000x9000，超过 800 万像素）和 4.png（20000x10，单边超过 16384）只有 PNG 头，排版时按头部尺寸直接排成「[图]」 */
 #define KEED_TALL_ID "7a11a11a11a1"
 static const char KEED_NEW_ITEM[] =
     "{\"id\":\"" KEED_NEW_ID "\",\"title\":\"" KEED_NEW_TITLE "\",\"source\":\"安全客博客\","
@@ -93,8 +94,10 @@ static const char KEED_TALL_ITEM[] =
 static const char KEED_TALL_ARTICLE[] =
     "{\"v\":1,\"id\":\"" KEED_TALL_ID "\",\"title\":\"长截图：某云控制台越权\",\"source\":\"Blog A\","
     "\"time\":\"12-29 09:00\",\"url\":\"https://blog-a.example.com/p/long-shot\",\"abstract\":\"\","
-    "\"paras\":[\"大图前的一段文字。\",\"[图:1 300x1500]\",\"大图后的一段文字。\",\"[图:2 200x100]\",\"结尾一段。\"],"
-    "\"images\":[{\"n\":1,\"w\":300,\"h\":1500},{\"n\":2,\"w\":200,\"h\":100}]}";
+    "\"paras\":[\"大图前的一段文字。\",\"[图:1 300x1500]\",\"大图后的一段文字。\",\"[图:2 200x100]\",\"结尾一段。\","
+    "\"[图:3 1000x9000]\",\"[图:4 20000x10]\"],"
+    "\"images\":[{\"n\":1,\"w\":300,\"h\":1500},{\"n\":2,\"w\":200,\"h\":100},{\"n\":3,\"w\":1000,\"h\":9000},"
+    "{\"n\":4,\"w\":20000,\"h\":10}]}";
 
 static char *keed_variant_list(int variant, size_t *len) {
     Buf b;
@@ -651,6 +654,28 @@ static int page_has_line(const App *a, int pg, const char *text) {
     return 0;
 }
 
+/* keed: 第 pg 页上完全等于 text 的文字行有几行 */
+static int page_count_line(const App *a, int pg, const char *text) {
+    int n = 0;
+    if (pg < 0 || pg >= a->nrpages) return 0;
+    for (int i = 0; i < a->rpages[pg].n; i++) {
+        const RLine *ln = &a->rpages[pg].lines[i];
+        if (ln->type == 0 && ln->text && strcmp(ln->text, text) == 0) n++;
+    }
+    return n;
+}
+
+/* keed: 只有 33 字节 PNG 头（签名 + IHDR）、没有像素数据的「图片」 */
+static int write_png_head(const char *path, unsigned w, unsigned h) {
+    unsigned char b[33] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+    for (int i = 0; i < 4; i++) {
+        b[16 + i] = (unsigned char)(w >> (24 - 8 * i));
+        b[20 + i] = (unsigned char)(h >> (24 - 8 * i));
+    }
+    b[24] = 8;
+    return write_file(path, (const char *)b, sizeof(b));
+}
+
 /* keed: 第 pg 页上文字行 text 的基线 y（设计单位），没有返回 -1 */
 static int page_line_y(const App *a, int pg, const char *text) {
     if (pg < 0 || pg >= a->nrpages) return -1;
@@ -686,6 +711,22 @@ static void image_origin(const App *a, const RLine *ln, int *x0, int *y0) {
 }
 
 static int canvas_at(const App *a, int x, int y) { return a->canvas.px[(size_t)y * a->canvas.w + x]; }
+
+/* keed: 画布矩形区域里有没有墨色像素（< 128，文字笔画） */
+static int region_has_ink(const App *a, int x, int y, int w, int h) {
+    for (int yy = y; yy < y + h; yy++)
+        for (int xx = x; xx < x + w; xx++)
+            if (xx >= 0 && yy >= 0 && xx < a->canvas.w && yy < a->canvas.h && canvas_at(a, xx, yy) < 128) return 1;
+    return 0;
+}
+
+/* keed: 解码失败的图片块在画布上画成了「[图]」文字：块顶起一行高的正文左侧有文字笔画、图片中间没有像素 */
+static int image_block_drawn_as_text(const App *a, const RLine *ln) {
+    int x0 = 0, y0 = 0;
+    image_origin(a, ln, &x0, &y0);
+    int line_px = (int)lroundf((float)ln->line_h * a->ui.s);
+    return region_has_ink(a, 0, y0, x0 > 0 ? x0 : 1, line_px) && canvas_at(a, x0 + ln->img_dw / 2, y0 + ln->img_dh * 3 / 4) == 255;
+}
 
 static int hit_overlap(const Hit *p, const Hit *q) {
     return p->x < q->x + q->w && q->x < p->x + p->w && p->y < q->y + q->h && q->y < p->y + p->h;
@@ -1476,8 +1517,8 @@ int main(int argc, char **argv) {
         pc.label = "keed_reader_img";
         app_key(&app, APP_KEY_LEFT);
         CHECK(app.reader_index == 0 && app.rdoc.title && strcmp(app.rdoc.title, KEED_IMG_TITLE) == 0 &&
-                  app.rdoc.nparas == 7,
-              "再往前进入第 1 篇（带图文章，7 段）");
+                  app.rdoc.nparas == 9,
+              "再往前进入第 1 篇（带图文章，9 段）");
         /* keed: 票 14 [图:N WxH] 排成图片块：缩到正文宽（682 像素），比正文窄的不放大 */
         CHECK(!reader_has_line(&app, "[图:1 1000x563]") && !reader_has_line(&app, "[图:2 480x320]"),
               "图片占位不再按文字排版");
@@ -1487,11 +1528,14 @@ int main(int argc, char **argv) {
             CHECK(im1 && im1->img_w == 1000 && im1->img_h == 563 && im1->img_dw == 682 && im1->img_dh == 384,
                   "第 1 张图 1000x563 排成 682x384（正文宽）");
             CHECK(im2 && im2->img_dw == 480 && im2->img_dh == 320, "第 2 张图 480x320 保持原尺寸");
-            CHECK(app.nrpages == 5 && p1 == 3 && p2 == 3, "100% 字号：共 5 页，两张图都在第 4 页");
+            CHECK(app.nrpages == 5 && p1 == 3 && p2 == 4, "100% 字号：共 5 页，第 1 张图在第 4 页、第 2 张在第 5 页");
             CHECK(page_has_line(&app, 2, "■ 补丁对比") && im1 && im1->y == 88 && app.rpages[3].lines[0].type == 3,
                   "第 1 张图在第 3 页末尾放不下：整块挪到第 4 页顶部（不切开），小标题留在第 3 页");
-            CHECK(page_has_line(&app, p2, "■ 复现过程") && page_line_y(&app, p2, "■ 复现过程") < im2->y,
-                  "第 2 张图排在小标题「■ 复现过程」后面");
+            CHECK(page_has_line(&app, p1, "[图]") && page_line_y(&app, p1, "[图]") > im1->y &&
+                      page_line_y(&app, p1, "[图]") < page_line_y(&app, p1, "■ 复现过程"),
+                  "两张图之间下载失败的那张排成「[图]」文字（不占编号，后面那张仍是第 2 张）");
+            CHECK(page_has_line(&app, p2 - 1, "■ 复现过程") && im2 && im2->y == 88 && app.rpages[p2].lines[0].type == 3,
+                  "第 2 张图在小标题「■ 复现过程」所在页放不下：整块挪到下一页顶部");
             CHECK(images_clear_of_text(&app), "图片块不和文字重叠、不压页脚");
             CHECK(text_fits_footer(&app), "带图文章正文不压页脚");
             /* 翻到第 1 张图所在页渲染：像素来自 PNG（样本白块中心 255、椭圆中心 68、左上角 0） */
@@ -1521,14 +1565,15 @@ int main(int argc, char **argv) {
             int q1 = reader_image_page(&app, 1, &im1), q2 = reader_image_page(&app, 2, &im2);
             CHECK(app.font_pct == 150 && app.nrpages == 8 && q1 == 6 && q2 == 7,
                   "150% 字号：共 8 页，第 1 张图从第 4 页移到第 7 页，第 2 张图到第 8 页");
-            CHECK(app.reader_page == q1, "改字号后停在第 1 张图所在页（原来这页的页首就是这张图）");
+            CHECK(app.reader_page == q2, "改字号后停在第 2 张图所在页（原来这页的页首就是这张图）");
             CHECK(im1 && im1->img_dw == 682 && im1->img_dh == 384 && im2 && im2->img_dw == 480 && im2->img_dh == 320,
                   "改字号不改变图片尺寸");
             CHECK(images_clear_of_text(&app) && text_fits_footer(&app), "150% 下图片不和文字重叠、不压页脚");
             pc.capture = 0;
             tap_u(&app, &pc, "keed_img_font100", 300, picker_row_cy(&app, preset_index(100)));
-            CHECK(app.font_pct == 100 && reader_image_page(&app, 1, NULL) == 3 && app.reader_page == 3,
-                  "改回 100%：第 1 张图回到第 4 页，阅读位置跟着回来");
+            CHECK(app.font_pct == 100 && reader_image_page(&app, 1, NULL) == 3 && reader_image_page(&app, 2, NULL) == 4 &&
+                      app.reader_page == 4,
+                  "改回 100%：两张图回到第 4、5 页，阅读位置跟着第 2 张图回来");
             tap_u(&app, &pc, "keed_img_settings_close", 80, 96);
             CHECK(app.reader_panel == 0, "关闭字号面板");
         }
@@ -1587,18 +1632,16 @@ int main(int argc, char **argv) {
             pc.capture = 1;
             pc.label = "keed_img_broken";
             while (p2 >= 0 && app.reader_page < p2) app_key(&app, APP_KEY_RIGHT);
-            CHECK(app.screen == SCREEN_READER && reader_image_page(&app, 2, NULL) < 0 && page_has_line(&app, p2, "[图]"),
-                  "截断的 2.png 渲染时解码失败：就地退回「[图]」文字，不崩溃");
-            int blank = 1;
-            if (p2 >= 0)
-                for (int k = 0; k < app.rpages[p2].n; k++)
-                    if (app.rpages[p2].lines[k].type == 3) blank = 0;
-            CHECK(blank && canvas_at(&app, 160 + 360, (int)lroundf((float)page_line_y(&app, p2, "[图]") * app.ui.s) + 240) == 255,
-                  "解码失败的位置没有画出图片像素");
+            CHECK(app.screen == SCREEN_READER && p2 >= 0 && reader_image_page(&app, 2, &im2) == p2 && im2 &&
+                      im2->img_dw == 480 && im2->img_dh == 320,
+                  "截断的 2.png 渲染时解码失败：不改动排版数据（仍是同一个图片块），不崩溃");
+            CHECK(im2 && image_block_drawn_as_text(&app, im2),
+                  "解码失败的图片块画成「[图]」文字，没有画出图片像素");
             pc.capture = 0;
             app_key(&app, APP_KEY_LEFT);
             app_key(&app, APP_KEY_RIGHT);
-            CHECK(app.reader_page == p2 && page_has_line(&app, p2, "[图]"), "翻回来再画也保持「[图]」，不重复解码");
+            CHECK(app.reader_page == p2 && reader_image_page(&app, 2, &im2) == p2 && im2 && image_block_drawn_as_text(&app, im2),
+                  "翻回来再画仍显示「[图]」文字");
             tap_u(&app, &pc, "keed_img_broken_list", 80, 30);
             tap_u(&app, &pc, "keed_img_broken_home", 80, 30);
             CHECK(app.screen == SCREEN_HOME, "坏图测试后回到书架");
@@ -1741,6 +1784,11 @@ int main(int argc, char **argv) {
             snprintf(tpath, sizeof(tpath), "%s/1.png", tall_dir);
             CHECK(canvas_write_png(&tc, tpath) == 0, "生成 300x1500 的大图");
             canvas_free(&tc);
+            snprintf(tpath, sizeof(tpath), "%s/3.png", tall_dir);
+            int head_ok = write_png_head(tpath, 1000, 9000) == 0;
+            snprintf(tpath, sizeof(tpath), "%s/4.png", tall_dir);
+            head_ok = head_ok && write_png_head(tpath, 20000, 10) == 0;
+            CHECK(head_ok, "生成只有 PNG 头的超限图 3.png（1000x9000）、4.png（20000x10）");
             fake.tall_dir = tall_dir;
             fake.keed_list_variant = 3;
             fake.keed_ids[0] = '\0';
@@ -1751,11 +1799,12 @@ int main(int argc, char **argv) {
             tap_u(&app, &pc, "keed_tall_sync", 300, HOME_CARD_CY(0));
             CHECK(app.screen == SCREEN_LIST && app.items.n == 4 && strcmp(fake.keed_ids, KEED_TALL_ID ",") == 0,
                   "同步只下载新增的大图文章");
-            CHECK(fake.n_keed_image == img_before + 2 &&
-                      strcmp(fake.keed_img_log, KEED_TALL_ID "/1," KEED_TALL_ID "/2,") == 0,
-                  "全文之后依次请求它的 2 张图");
-            CHECK(strstr(pc.modal_log, "同步 1/1|同步图片 0/2|同步图片 1/2|同步图片 2/2|") != NULL,
-                  "进度：「同步 1/1」之后是「同步图片 0/2」→「同步图片 2/2」");
+            CHECK(fake.n_keed_image == img_before + 4 &&
+                      strcmp(fake.keed_img_log,
+                             KEED_TALL_ID "/1," KEED_TALL_ID "/2," KEED_TALL_ID "/3," KEED_TALL_ID "/4,") == 0,
+                  "全文之后依次请求它的 4 张图");
+            CHECK(strstr(pc.modal_log, "同步 1/1|同步图片 0/4|同步图片 1/4|同步图片 2/4|同步图片 3/4|同步图片 4/4|") != NULL,
+                  "进度：「同步 1/1」之后是「同步图片 0/4」→「同步图片 4/4」");
             CHECK(keed_cache_has_article(home, KEED_TALL_ID) && keed_cache_has_image(home, KEED_TALL_ID, 1) &&
                       !keed_cache_has_image(home, KEED_TALL_ID, 2),
                   "第 2 张图 404：不进缓存；全文和第 1 张图照常保存");
@@ -1773,6 +1822,10 @@ int main(int argc, char **argv) {
                       page_has_line(&app, 2, "大图后的一段文字。") && page_has_line(&app, 2, "结尾一段。"),
                   "大图前的文字留在第 1 页，后面的文字从第 3 页开始");
             CHECK(reader_image_page(&app, 2, NULL) < 0 && page_has_line(&app, 2, "[图]"), "没下载到的第 2 张图显示「[图]」");
+            CHECK(keed_cache_has_image(home, KEED_TALL_ID, 3) && keed_cache_has_image(home, KEED_TALL_ID, 4) &&
+                      reader_image_page(&app, 3, NULL) < 0 && reader_image_page(&app, 4, NULL) < 0 &&
+                      page_count_line(&app, 2, "[图]") == 3,
+                  "超过 800 万像素、单边超过 16384 的图：排版时按 PNG 头直接排成「[图]」文字，不预留空白页");
             CHECK(images_clear_of_text(&app) && text_fits_footer(&app), "大图不和文字重叠、不压页脚");
             pc.capture = 1;
             pc.label = "keed_tall_page";
@@ -1790,6 +1843,36 @@ int main(int argc, char **argv) {
             CHECK(app.reader_page == 2, "翻到大图后面的文字页");
             pc.capture = 0;
             tap_u(&app, &pc, "keed_tall_back", 80, 30);
+
+            /* keed: 打开时全文不在缓存（例如同步时没下载成功）：现场下载全文，接着下载这篇的图片
+             * （单张失败不影响），再进入阅读页 */
+            {
+                char rp[700];
+                snprintf(rp, sizeof(rp), "%s/keed/a/" KEED_TALL_ID ".json", home);
+                int gone = remove(rp) == 0;
+                for (int n = 1; n <= 4; n++) {
+                    char *ip = keed_cache_image_path(home, KEED_TALL_ID, n);
+                    if (ip) remove(ip);
+                    free(ip);
+                }
+                snprintf(rp, sizeof(rp), "%s/keed/a/" KEED_TALL_ID, home);
+                gone = gone && rmdir(rp) == 0;
+                CHECK(app.screen == SCREEN_LIST && gone && !keed_cache_has_article(home, KEED_TALL_ID),
+                      "回到列表，删掉大图文章的全文和图片缓存");
+                int art_before = fake.n_keed_article;
+                fake.keed_img_log[0] = '\0';
+                tap_u(&app, &pc, "keed_tall_open_fresh", 300, row_center_y(&app, 3));
+                CHECK(app.screen == SCREEN_READER && app.rdoc.title &&
+                          strcmp(app.rdoc.title, "长截图：某云控制台越权") == 0 && fake.n_keed_article == art_before + 1,
+                      "全文不在缓存：打开时现场下载全文");
+                CHECK(strcmp(fake.keed_img_log,
+                             KEED_TALL_ID "/1," KEED_TALL_ID "/2," KEED_TALL_ID "/3," KEED_TALL_ID "/4,") == 0,
+                      "现场下载全文后接着下载这篇的 4 张图（第 2 张 404 也照样进入阅读页）");
+                CHECK(keed_cache_has_image(home, KEED_TALL_ID, 1) && reader_image_page(&app, 1, NULL) == 1 &&
+                          app.nrpages == 3,
+                      "下载到的图直接排进阅读页（大图仍单独占第 2 页）");
+                tap_u(&app, &pc, "keed_tall_fresh_back", 80, 30);
+            }
             tap_u(&app, &pc, "keed_tall_home", 80, 30);
 
             /* 大图文章从待读列表移除：全文和整个图片目录一起删 */

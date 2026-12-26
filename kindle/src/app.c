@@ -262,7 +262,10 @@ static int download_keed_article(App *a, const Item *item, Doc *doc, char **err)
     return rc;
 }
 
-/* keed: 打开精读全文：先读本地缓存（paras 直接成为段落，不经过 HTML 清洗），缓存没有或读坏了再请求 */
+static int keed_download_article_images(App *a, const char *id);
+
+/* keed: 打开精读全文：先读本地缓存（paras 直接成为段落，不经过 HTML 清洗），缓存没有或读坏了再请求；
+ * 现场下载的全文接着下载这篇的图片（单张失败不影响阅读，缺的图排成「[图]」），然后再进入阅读页 */
 static int load_keed_article(App *a, const Item *item, Doc *doc, char **err) {
     size_t len = 0;
     char *body = keed_cache_load_article(a->home, item->id, &len);
@@ -275,7 +278,12 @@ static int load_keed_article(App *a, const Item *item, Doc *doc, char **err) {
                 item->id ? item->id : "");
         free(cerr);
     }
-    return download_keed_article(a, item, doc, err);
+    int rc = download_keed_article(a, item, doc, err);
+    if (rc == 0) {
+        int fails = keed_download_article_images(a, item->id);
+        if (fails > 0) fprintf(stderr, "newsreader: 精读 %s 有 %d 张图片下载失败，显示 [图]\n", item->id, fails);
+    }
+    return rc;
 }
 
 /* keed: 票 14 下载一张精读图片：请求 <站点根>/a/<id>/<N>.png，是 PNG 且宽高和占位一致才写进缓存 */
@@ -289,10 +297,20 @@ static int download_keed_image(App *a, const char *id, const KeedImage *im) {
         free(err);
         return -1;
     }
-    int rc = keed_cache_save_image(a->home, id, im->n, im->w, im->h, resp.body, resp.len);
+    int rc = keed_cache_save_image(a->home, id, im, resp.body, resp.len);
     if (rc != 0) fprintf(stderr, "newsreader: 精读图片不是 %dx%d 的 PNG 或写入失败，丢弃 %s\n", im->w, im->h, req.url);
     fetch_resp_free(&resp);
     return rc;
+}
+
+/* keed: 下载一篇缓存全文里缺的图片（打开时现场下载全文后用），返回失败张数 */
+static int keed_download_article_images(App *a, const char *id) {
+    KeedImage miss[KEED_IMAGE_MAX];
+    int nm = keed_cache_missing_images(a->home, id, miss, KEED_IMAGE_MAX);
+    int fails = 0;
+    for (int k = 0; k < nm; k++)
+        if (download_keed_image(a, id, &miss[k]) != 0) fails++;
+    return fails;
 }
 
 /* keed: 票 14 全文下载完以后，按列表顺序把各篇缓存全文里缺的图片补齐（progress 时显示「同步图片 i/M」）。
@@ -308,10 +326,7 @@ static int keed_sync_images(App *a, int progress, const ItemList *list) {
         KeedImage miss[KEED_IMAGE_MAX];
         int nm = keed_cache_missing_images(a->home, list->v[i].id, miss, KEED_IMAGE_MAX);
         for (int k = 0; k < nm; k++) {
-            if (nw == cap) {
-                cap = cap ? cap * 2 : 8;
-                want = xrealloc(want, (size_t)cap * sizeof(Want));
-            }
+            want = xgrow(want, &cap, nw + 1, sizeof(Want), 8);
             want[nw].item = i;
             want[nw].im = miss[k];
             nw++;
@@ -521,6 +536,11 @@ static void rb_ensure(RB *b, int line_h) {
     if (b->pg && b->y + line_h > b->bottom && b->pg->n > 0) rb_newpage(b);
 }
 
+/* 一行文字的基线 y（设计单位）：行顶 top_u、行高 line_h_u、字号 px_u */
+static int line_baseline_u(int top_u, int line_h_u, int px_u) {
+    return top_u + line_h_u / 2 + (int)lroundf((float)px_u * 0.35f);
+}
+
 static void rb_add_wrapped(RB *b, const char *text, int px_u, int bold, int gray, int line_h_u,
                            int gap_after_u) {
     App *a = b->a;
@@ -539,7 +559,7 @@ static void rb_add_wrapped(RB *b, const char *text, int px_u, int bold, int gray
         ln.type = 0;
         ln.text = xstrdup(wl.lines[i]);
         ln.x = PAGE_M;
-        ln.y = b->y + line_h_u / 2 + (int)lroundf((float)px_u * 0.35f);
+        ln.y = line_baseline_u(b->y, line_h_u, px_u);
         ln.px = px;
         ln.bold = bold;
         ln.gray = gray;
@@ -565,27 +585,30 @@ static void rb_add_rule(RB *b, int before_u, int after_u, int gray) {
     b->y += 2 + after_u;
 }
 
-/* keed: 票 14 精读图片块。缓存里的 PNG 只读头（不解码像素）核对宽高和占位一致，不一致或缺图返回 -1
- * （调用方改排「[图]」文字）。宽度缩到正文宽（不放大）；比一页的可用高度还高时按页高等比缩小，
+/* keed: 票 14 精读图片块。缓存里的 PNG 只读文件头（前 KEED_PNG_HEAD_LEN 字节，不读整张图）核对宽高和占位一致、
+ * 并且在单边 / 总像素上限之内；缺图、不一致或超限返回 -1（调用方改排「[图]」文字，不预留图片高度）。
+ * 宽度缩到正文宽（不放大）；比一页的可用高度还高时按页高等比缩小，
  * 并单独占一页（前面的内容翻页、后面的内容从下一页开始）。 */
-static int rb_add_image(RB *b, const char *id, int n, int w, int h, int px_u, int bold, int line_h_u,
+static int rb_add_image(RB *b, const char *id, const KeedImage *im, int px_u, int bold, int line_h_u,
                         int gap_after_u) {
     App *a = b->a;
-    char *path = keed_cache_image_path(a->home, id, n);
-    size_t len = 0;
-    char *data = path ? read_file(path, &len) : NULL;
+    char *path = keed_cache_image_path(a->home, id, im->n);
     int iw = 0, ih = 0;
-    int ok = data && keed_image_info((const unsigned char *)data, len, &iw, &ih) == 0 && iw == w && ih == h;
-    free(data);
-    if (!ok) {
-        fprintf(stderr, "newsreader: 精读图片 %s/%d 缺失或和占位 %dx%d 不一致，显示 [图]\n", id ? id : "", n, w, h);
+    if (keed_image_file_info(path, &iw, &ih) != 0 || iw != im->w || ih != im->h) {
+        fprintf(stderr, "newsreader: 精读图片 %s/%d 缺失或和占位 %dx%d 不一致，显示 [图]\n", id ? id : "", im->n,
+                im->w, im->h);
+        free(path);
+        return -1;
+    }
+    if (!keed_image_size_ok(iw, ih)) {
+        fprintf(stderr, "newsreader: 精读图片 %s/%d（%dx%d）超过显示上限，显示 [图]\n", id ? id : "", im->n, iw, ih);
         free(path);
         return -1;
     }
     int max_w = a->canvas.w - 2 * ui_u(&a->ui, (float)PAGE_M);
     int max_h = ui_u(&a->ui, (float)b->bottom) - ui_u(&a->ui, (float)b->top);
     int dw = 0, dh = 0;
-    int tall = keed_image_fit(w, h, max_w, max_h, &dw, &dh);
+    int tall = keed_image_fit(im->w, im->h, max_w, max_h, &dw, &dh);
     int h_u = (int)ceilf((float)dh / a->ui.s);
     if (h_u > b->bottom - b->top) h_u = b->bottom - b->top;
     if (tall) {
@@ -605,9 +628,9 @@ static int rb_add_image(RB *b, const char *id, int n, int w, int h, int px_u, in
     ln.bold = bold;
     ln.gray = G_INK;
     ln.line_h = line_h_u;
-    ln.img_n = n;
-    ln.img_w = w;
-    ln.img_h = h;
+    ln.img_n = im->n;
+    ln.img_w = im->w;
+    ln.img_h = im->h;
     ln.img_dw = dw;
     ln.img_dh = dh;
     rp_push(b->pg, ln);
@@ -781,11 +804,10 @@ static void build_reader_pages(App *a, const Item *item, Doc *doc) {
     for (int i = 0; i < doc->nparas; i++) {
         const char *p = doc->paras[i];
         if (!p || !*p) continue;
-        int in = 0, iw = 0, ih = 0;
-        if (is_keed && keed_image_placeholder(p, &in, &iw, &ih)) {
-            if (rb_add_image(&b, item->id, in, iw, ih, fs_u(a, 27), body_style, fs_u(a, 47), fs_u(a, 20)) == 0)
-                continue;
-            p = "[\xE5\x9B\xBE]"; /* [图] */
+        KeedImage im;
+        if (is_keed && keed_image_placeholder(p, &im.n, &im.w, &im.h)) {
+            if (rb_add_image(&b, item->id, &im, fs_u(a, 27), body_style, fs_u(a, 47), fs_u(a, 20)) == 0) continue;
+            p = KEED_IMAGE_TEXT;
         }
         rb_add_wrapped(&b, p, fs_u(a, 27), body_style, G_INK, fs_u(a, 47), fs_u(a, 20));
     }
@@ -2191,15 +2213,12 @@ static void draw_reader(App *a) {
                 canvas_hline(c, ui_u(ui, (float)ln->x), ui_u(ui, (float)(ln->x + ln->w)) - 1,
                              ui_u(ui, (float)ln->y), ln->gray);
             } else if (ln->type == 3 && draw_keed_image(a, ln) != 0) {
-                /* keed: 票 14 解码失败：这一块就地改成「[图]」文字行（之后不再重复解码） */
+                /* keed: 票 14 解码失败：排版数据不动，在块顶按正文字号画一行「[图]」 */
                 fprintf(stderr, "newsreader: 精读图片解码失败，显示 [图]：%s\n", ln->text ? ln->text : "");
                 int px_u = (int)lroundf((float)ln->px / ui->s);
-                free(ln->text);
-                ln->text = xstrdup("[\xE5\x9B\xBE]");
-                ln->type = 0;
-                ln->y += ln->line_h / 2 + (int)lroundf((float)px_u * 0.35f);
-                font_draw(c, a->font, ui_u(ui, (float)ln->x), ui_u(ui, (float)ln->y), ln->text,
-                          (int)strlen(ln->text), ln->px, ln->bold, ln->gray);
+                int base = line_baseline_u(ln->y, ln->line_h, px_u);
+                font_draw(c, a->font, ui_u(ui, (float)ln->x), ui_u(ui, (float)base), KEED_IMAGE_TEXT,
+                          (int)strlen(KEED_IMAGE_TEXT), ln->px, ln->bold, ln->gray);
             }
         }
     }

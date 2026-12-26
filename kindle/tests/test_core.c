@@ -49,6 +49,22 @@ static char *read_fixture(const char *name) {
     return s;
 }
 
+/* keed: 动态数组按 2 倍扩容的工具函数 */
+static void test_xgrow(void) {
+    int *v = NULL, cap = 0;
+    v = xgrow(v, &cap, 1, sizeof(int), 8);
+    CHECK(v && cap == 8, "空数组第一次扩容到初始容量 8");
+    v = xgrow(v, &cap, 8, sizeof(int), 8);
+    CHECK(cap == 8, "容量够用时不扩容");
+    v = xgrow(v, &cap, 9, sizeof(int), 8);
+    CHECK(cap == 16, "不够时容量翻倍");
+    v = xgrow(v, &cap, 100, sizeof(int), 8);
+    CHECK(cap == 128, "一次要很多时连续翻倍直到够用");
+    for (int i = 0; i < 100; i++) v[i] = i;
+    CHECK(v[99] == 99, "扩容后的空间可写");
+    free(v);
+}
+
 static void test_json(void) {
     const char *src = "{\"a\":\"\\u4eca\\u65e5\",\"b\":[1,2.5,{\"c\":true}],\"d\":null,\"e\":\"x\\ny\"}";
     char *err = NULL;
@@ -1099,6 +1115,46 @@ static void test_keed_image_decode(void) {
     canvas_free(&c);
 }
 
+/* keed: 只有 33 字节 PNG 头（签名 + IHDR，CRC 不校验）、没有像素数据的「图片」：排版只读头，不碰后面的数据 */
+static void write_png_head(const char *path, unsigned w, unsigned h) {
+    unsigned char b[33] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+    for (int i = 0; i < 4; i++) {
+        b[16 + i] = (unsigned char)(w >> (24 - 8 * i));
+        b[20 + i] = (unsigned char)(h >> (24 - 8 * i));
+    }
+    b[24] = 8; /* 位深 8、灰度 */
+    write_file(path, (const char *)b, sizeof(b));
+}
+
+static void test_keed_image_file_info_and_limits(void) {
+    char tmpl[] = "/tmp/nr-keedhead-XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    CHECK(dir != NULL, "PNG 头测试临时目录");
+    if (!dir) return;
+    char path[256], cut[256];
+    snprintf(path, sizeof(path), "%s/head.png", dir);
+    snprintf(cut, sizeof(cut), "%s/cut.png", dir);
+    write_png_head(path, 1000, 9000);
+    write_file(cut, "\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR", 16);
+    int w = 0, h = 0;
+    CHECK(keed_image_file_info(path, &w, &h) == 0 && w == 1000 && h == 9000,
+          "只读文件前 33 字节（PNG 头）就拿到宽高，不需要像素数据");
+    CHECK(keed_image_file_info(cut, &w, &h) != 0, "PNG 头不完整：读头失败");
+    snprintf(cut, sizeof(cut), "%s/none.png", dir);
+    CHECK(keed_image_file_info(cut, &w, &h) != 0 && keed_image_file_info(NULL, &w, &h) != 0, "文件不存在：读头失败");
+    /* 上限：单边 KEED_IMAGE_MAX_SIDE（16384）、总像素 KEED_IMAGE_MAX_PIXELS（800 万），和抓取端一致 */
+    CHECK(keed_image_size_ok(1000, 8000) && keed_image_size_ok(16384, 488) && keed_image_size_ok(1, 16384),
+          "800 万像素以内、单边不超过 16384 的图可以显示");
+    CHECK(!keed_image_size_ok(1000, 9000), "超过 800 万像素的长图不显示");
+    CHECK(!keed_image_size_ok(20000, 10) && !keed_image_size_ok(1, 16385), "单边超过 16384 的图不显示");
+    CHECK(!keed_image_size_ok(0, 10) && !keed_image_size_ok(10, -1), "宽高不是正数不显示");
+    snprintf(path, sizeof(path), "%s/head.png", dir);
+    remove(path);
+    snprintf(cut, sizeof(cut), "%s/cut.png", dir);
+    remove(cut);
+    rmdir(dir);
+}
+
 static void test_keed_image_blit(void) {
     /* 4x2 → 2x1：每个目标像素是 2x2 块的平均 */
     const unsigned char src[8] = {0, 100, 200, 255, 100, 0, 255, 255};
@@ -1176,10 +1232,10 @@ static void test_keed_cache_images(void) {
 
     CHECK(!keed_cache_has_image(home, id, 1), "下载前图片不在缓存");
     /* 尺寸和占位不一致、不是 PNG：拒绝保存（不把错误页写成图） */
-    CHECK(keed_cache_save_image(home, id, 1, 480, 320, png1, l1) != 0, "1000x563 的图当成 480x320 保存被拒绝");
-    CHECK(keed_cache_save_image(home, id, 1, 1000, 563, "<html>", 6) != 0, "不是 PNG 拒绝保存");
+    CHECK(keed_cache_save_image(home, id, &(KeedImage){1, 480, 320}, png1, l1) != 0, "1000x563 的图当成 480x320 保存被拒绝");
+    CHECK(keed_cache_save_image(home, id, &(KeedImage){1, 1000, 563}, "<html>", 6) != 0, "不是 PNG 拒绝保存");
     CHECK(!keed_cache_has_image(home, id, 1), "被拒绝的图不进缓存");
-    CHECK(keed_cache_save_image(home, id, 1, 1000, 563, png1, l1) == 0, "尺寸一致的 PNG 保存成功");
+    CHECK(keed_cache_save_image(home, id, &(KeedImage){1, 1000, 563}, png1, l1) == 0, "尺寸一致的 PNG 保存成功");
     CHECK(keed_cache_has_image(home, id, 1), "保存后图片在缓存里");
     size_t gl = 0;
     char *gp = keed_cache_image_path(home, id, 1);
@@ -1192,7 +1248,7 @@ static void test_keed_cache_images(void) {
     CHECK(!dir_has_tmp(idir), "图片目录里不留 .tmp（先写临时文件再改名）");
     nm = keed_cache_missing_images(home, id, miss, KEED_IMAGE_MAX);
     CHECK(nm == 1 && miss[0].n == 2, "保存 1 张后只缺第 2 张");
-    CHECK(keed_cache_save_image(home, id, 2, 480, 320, png2, l2) == 0, "第 2 张保存成功");
+    CHECK(keed_cache_save_image(home, id, &(KeedImage){2, 480, 320}, png2, l2) == 0, "第 2 张保存成功");
     CHECK(keed_cache_missing_images(home, id, miss, KEED_IMAGE_MAX) == 0, "两张都在：不缺图");
 
     /* 没有图片的文章：没有待下载的图，也不建图片目录 */
@@ -1271,6 +1327,7 @@ static void test_canvas_round_frame(void) {
 int main(void) {
     setenv("TZ", "Asia/Shanghai", 1);
     tzset();
+    test_xgrow(); /* keed */
     test_json();
     test_text_helpers();
     test_qq();
@@ -1287,6 +1344,7 @@ int main(void) {
     test_keed_image_placeholder(); /* keed: 票 14 */
     test_keed_image_fit();
     test_keed_image_decode();
+    test_keed_image_file_info_and_limits();
     test_keed_image_blit();
     test_keed_image_request();
     test_keed_cache_images();

@@ -38,6 +38,14 @@ void *xrealloc(void *p, size_t n) {
     return q;
 }
 
+void *xgrow(void *p, int *cap, int need, size_t elem, int first) {
+    if (need <= *cap) return p;
+    int c = *cap > 0 ? *cap : (first > 0 ? first : 1);
+    while (c < need) c *= 2;
+    *cap = c;
+    return xrealloc(p, (size_t)c * elem);
+}
+
 char *xstrdup(const char *s) {
     if (!s) return NULL;
     size_t n = strlen(s);

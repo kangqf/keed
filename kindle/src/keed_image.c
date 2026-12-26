@@ -2,6 +2,7 @@
 #include "keed_image.h"
 
 #include <limits.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -9,14 +10,14 @@
  *   STBI_NO_STDIO        不要 FILE* 接口，只从内存解码（文件由我们自己 read_file 读进来）
  *   STBI_NO_LINEAR/HDR   不要浮点 / HDR 接口
  *   STBI_NO_THREAD_LOCALS 单线程程序，错误原因用普通全局变量（静态 musl 下不引入 TLS）
- *   STBI_MAX_DIMENSIONS  单边上限 16384（另有 KEED_IMAGE_MAX_PIXELS 总像素上限）
+ *   STBI_MAX_DIMENSIONS  单边上限 KEED_IMAGE_MAX_SIDE（另有 KEED_IMAGE_MAX_PIXELS 总像素上限）
  * 第三方代码的告警不在我们这边处理，编译时临时关掉。 */
 #define STBI_ONLY_PNG
 #define STBI_NO_STDIO
 #define STBI_NO_LINEAR
 #define STBI_NO_HDR
 #define STBI_NO_THREAD_LOCALS
-#define STBI_MAX_DIMENSIONS 16384
+#define STBI_MAX_DIMENSIONS KEED_IMAGE_MAX_SIDE
 #define STB_IMAGE_IMPLEMENTATION
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
@@ -97,19 +98,37 @@ int keed_image_fit(int sw, int sh, int max_w, int max_h, int *dw, int *dh) {
 }
 
 int keed_image_info(const unsigned char *data, size_t len, int *w, int *h) {
-    if (!data || len == 0 || len > INT_MAX) return -1;
-    int ww = 0, hh = 0, comp = 0;
-    if (!stbi_info_from_memory(data, (int)len, &ww, &hh, &comp)) return -1;
-    if (ww <= 0 || hh <= 0) return -1;
-    *w = ww;
-    *h = hh;
+    static const unsigned char head[16] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+    if (!data || len < KEED_PNG_HEAD_LEN || memcmp(data, head, sizeof(head)) != 0) return -1;
+    unsigned long ww = 0, hh = 0;
+    for (int i = 0; i < 4; i++) {
+        ww = (ww << 8) | data[16 + i];
+        hh = (hh << 8) | data[20 + i];
+    }
+    if (ww == 0 || hh == 0 || ww > INT_MAX || hh > INT_MAX) return -1;
+    *w = (int)ww;
+    *h = (int)hh;
     return 0;
+}
+
+int keed_image_file_info(const char *path, int *w, int *h) {
+    if (!path) return -1;
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    unsigned char buf[KEED_PNG_HEAD_LEN];
+    size_t got = fread(buf, 1, sizeof(buf), f);
+    fclose(f);
+    return keed_image_info(buf, got, w, h);
+}
+
+int keed_image_size_ok(int w, int h) {
+    return w > 0 && h > 0 && w <= KEED_IMAGE_MAX_SIDE && h <= KEED_IMAGE_MAX_SIDE &&
+           (long long)w * h <= KEED_IMAGE_MAX_PIXELS;
 }
 
 unsigned char *keed_image_decode_gray(const unsigned char *data, size_t len, int *w, int *h) {
     int ww = 0, hh = 0;
-    if (keed_image_info(data, len, &ww, &hh) != 0) return NULL;
-    if ((long long)ww * hh > KEED_IMAGE_MAX_PIXELS) return NULL;
+    if (len > INT_MAX || keed_image_info(data, len, &ww, &hh) != 0 || !keed_image_size_ok(ww, hh)) return NULL;
     int comp = 0;
     unsigned char *px = stbi_load_from_memory(data, (int)len, &ww, &hh, &comp, 1);
     if (!px) return NULL;
@@ -139,11 +158,12 @@ void keed_image_blit(Canvas *c, int x, int y, int dw, int dh, const unsigned cha
             int sx1 = (int)((long long)(dx + 1) * sw / dw);
             if (sx1 <= sx0) sx1 = sx0 + 1;
             if (sx1 > sw) sx1 = sw;
-            unsigned long sum = 0, cnt = 0;
+            /* 64 位累加：PW3 上 unsigned long 只有 32 位，大图缩成很小时一个目标像素覆盖的源像素很多 */
+            unsigned long long sum = 0, cnt = 0;
             for (int sy = sy0; sy < sy1; sy++) {
                 const unsigned char *s = src + (size_t)sy * (size_t)sw;
                 for (int sx = sx0; sx < sx1; sx++) sum += s[sx];
-                cnt += (unsigned long)(sx1 - sx0);
+                cnt += (unsigned long long)(sx1 - sx0);
             }
             row[cx] = (unsigned char)(sum / cnt);
         }

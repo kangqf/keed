@@ -27,8 +27,8 @@ int keed_cache_prune(const char *home, const ItemList *keep);
 /* 图片缓存路径（调用者 free）；id 不合法或 n<1 返回 NULL */
 char *keed_cache_image_path(const char *home, const char *id, int n);
 int keed_cache_has_image(const char *home, const char *id, int n);
-/* 保存下载到的图片：必须是 PNG 且宽高和占位 w×h 一致才写（先写 .tmp 再改名），否则返回 -1 不落盘 */
-int keed_cache_save_image(const char *home, const char *id, int n, int w, int h, const char *data, size_t len);
+/* 保存下载到的第 im->n 张图：必须是 PNG 且宽高和占位 im->w×im->h 一致才写（先写 .tmp 再改名），否则返回 -1 不落盘 */
+int keed_cache_save_image(const char *home, const char *id, const KeedImage *im, const char *data, size_t len);
 /* 缓存的全文里有占位、本地还没有的图片（按占位顺序，最多 cap 张），返回张数；全文没缓存返回 0 */
 int keed_cache_missing_images(const char *home, const char *id, KeedImage *out, int cap);
 
