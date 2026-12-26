@@ -1163,9 +1163,25 @@ int main(int argc, char **argv) {
                   strcmp(fake.last_keed_article_url, KEED_ROOT "/a/ce9ff8e08369.json") == 0,
               "打开时请求这篇的全文 JSON");
         CHECK(app.rdoc.title && strcmp(app.rdoc.title, "Weekly security news roundup") == 0, "阅读页标题");
-        CHECK(app.rdoc.nparas == 1 &&
-                  strcmp(app.rdoc.paras[0], "This week: browser 0day patched, new ransomware family.") == 0,
+        CHECK(app.rdoc.nparas == 7 &&
+                  strcmp(app.rdoc.paras[0],
+                         "This week a browser zero-day was patched after reports of exploitation in the wild, "
+                         "and a new ransomware family started targeting hypervisors. Here is what you need to know.") == 0,
               "阅读页第一段 = 全文 paras[0]");
+        {
+            static const char *const want_rest[] = {
+                "■ Browser 0day",
+                "> We are aware of reports that an exploit exists in the wild.",
+                "Product | Fixed version",
+                "Chrome | 131.0.6778.204",
+                "■ Ransomware",
+                "The new family encrypts virtual machine disks directly on the host.",
+            };
+            int same = app.rdoc.nparas == 7;
+            for (int i = 1; same && i < 7; i++)
+                if (strcmp(app.rdoc.paras[i], want_rest[i - 1]) != 0) same = 0;
+            CHECK(same, "阅读页其余段落（小标题、引用、表格行）与全文 paras[1..6] 逐段一致");
+        }
         CHECK(strcmp(reader_text_line(&app, 0, 0), "Weekly security news roundup") == 0,
               "阅读页首行排出标题");
         CHECK(text_fits_footer(&app), "keed 正文不压页脚");
