@@ -19,7 +19,8 @@ def mark_url(repo: str, item_id: str) -> str:
     return f"https://github.com/{repo}/issues/new?labels=read&title=" + quote(f"read: {item_id}")
 
 
-def _dump(path: Path, obj) -> None:
+def dump_json(path: Path, obj) -> None:
+    """紧凑 JSON 原子写入（先写 .tmp 再替换）。站点和精读输出共用。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
@@ -53,7 +54,7 @@ def write_day(docs: Path, day: str, new_items: list[dict], stats: dict, cfg: dic
         "categories": [{"id": c["id"], "name": c["name"]} for c in cfg["categories"]],
         "items": merged,
     }
-    _dump(path, obj)
+    dump_json(path, obj)
     return obj
 
 
@@ -84,7 +85,7 @@ def write_index(docs: Path, cfg: dict, updated: str) -> dict:
         "categories": [{"id": c["id"], "name": c["name"]} for c in cfg["categories"]],
         "days": days,
     }
-    _dump(docs / "index.json", idx)
+    dump_json(docs / "index.json", idx)
     (docs / ".nojekyll").write_text("", encoding="utf-8")
     _write_index_html(docs, idx)
     write_mark_page(docs, cfg.get("repo", ""))
@@ -103,7 +104,8 @@ li{padding:6px 0;border-bottom:1px dashed var(--line)}li .m{color:var(--sub);fon
 """
 
 
-def _page(title: str, body: str) -> str:
+def html_page(title: str, body: str) -> str:
+    """站点网页的公共外壳（含样式）。站点和精读页面共用。"""
     return (f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1">'
             f"<title>{html.escape(title)}</title><style>{_CSS}</style></head><body>{body}</body></html>")
@@ -138,7 +140,7 @@ def write_day_html(docs: Path, day_obj: dict, cfg: dict) -> None:
         parts.append("</ul>")
     path = docs / "day" / f"{day_obj['date']}.html"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(_page(f"keed {day_obj['date']}", "".join(parts)), encoding="utf-8")
+    path.write_text(html_page(f"keed {day_obj['date']}", "".join(parts)), encoding="utf-8")
 
 
 def _write_index_html(docs: Path, idx: dict) -> None:
@@ -150,7 +152,7 @@ def _write_index_html(docs: Path, idx: dict) -> None:
             f'<a href="reading.html">精读列表</a> · <a href="health.html">抓取健康</a> · '
             f'<a href="https://github.com/{idx["repo"]}">GitHub</a></div>'
             f"<ul>{rows}</ul>")
-    (docs / "index.html").write_text(_page("keed 安全资讯", body), encoding="utf-8")
+    (docs / "index.html").write_text(html_page("keed 安全资讯", body), encoding="utf-8")
 
 
 def write_health(docs: Path, health: dict) -> None:
@@ -172,7 +174,7 @@ def write_health(docs: Path, health: dict) -> None:
         f"<h2>失败的源 <span class=\"sub\">({len(failed)})</span></h2>"
         + (f"<ul>{rows}</ul>" if failed else '<p class="sub">没有失败的源。</p>')
     )
-    (docs / "health.html").write_text(_page("keed · 抓取健康", body), encoding="utf-8")
+    (docs / "health.html").write_text(html_page("keed · 抓取健康", body), encoding="utf-8")
 
 
 def write_mark_page(docs: Path, repo: str) -> None:
@@ -199,5 +201,5 @@ def write_mark_page(docs: Path, repo: str) -> None:
         "location.replace(url);"
         "})();</script>"
     )
-    page = _page("keed · 标记精读", body).replace("<head>", '<head><meta name="robots" content="noindex">', 1)
+    page = html_page("keed · 标记精读", body).replace("<head>", '<head><meta name="robots" content="noindex">', 1)
     (docs / "m.html").write_text(page, encoding="utf-8")
