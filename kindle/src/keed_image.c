@@ -9,14 +9,14 @@
  *   STBI_NO_STDIO        不要 FILE* 接口，只从内存解码（文件由我们自己 read_file 读进来）
  *   STBI_NO_LINEAR/HDR   不要浮点 / HDR 接口
  *   STBI_NO_THREAD_LOCALS 单线程程序，错误原因用普通全局变量（静态 musl 下不引入 TLS）
- *   STBI_MAX_DIMENSIONS  单边上限 16384（另有 KEED_IMAGE_MAX_PIXELS 总像素上限）
+ *   STBI_MAX_DIMENSIONS  单边上限 KEED_IMAGE_MAX_SIDE（另有 KEED_IMAGE_MAX_PIXELS 总像素上限）
  * 第三方代码的告警不在我们这边处理，编译时临时关掉。 */
 #define STBI_ONLY_PNG
 #define STBI_NO_STDIO
 #define STBI_NO_LINEAR
 #define STBI_NO_HDR
 #define STBI_NO_THREAD_LOCALS
-#define STBI_MAX_DIMENSIONS 16384
+#define STBI_MAX_DIMENSIONS KEED_IMAGE_MAX_SIDE
 #define STB_IMAGE_IMPLEMENTATION
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push

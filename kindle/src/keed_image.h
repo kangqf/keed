@@ -11,8 +11,11 @@
 
 #include "canvas.h"
 
-/* 单张图解码像素上限（宽×高）：超出视为解码失败退回 [图]，防止超长图在 PW3 上吃光内存 */
-#define KEED_IMAGE_MAX_PIXELS (8 * 1000 * 1000)
+/* 单张图的上限：单边像素 / 总像素（宽×高）。超出的图排版时直接排成「[图]」文字，也不解码，
+ * 防止超长图在 PW3 上吃光内存。抓取端（crawler/images.py MAX_HEIGHT / MAX_PIXELS）按同样的上限缩图，
+ * 取值统一在 spec「数据约定」里说明，根目录 tests/test_reading_images.py 校验两边一致。 */
+#define KEED_IMAGE_MAX_SIDE 16384
+#define KEED_IMAGE_MAX_PIXELS 8000000
 /* 一篇文章最多处理的图片数（抓取端每篇最多 20 张，这里留余量） */
 #define KEED_IMAGE_MAX 64
 

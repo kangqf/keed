@@ -63,7 +63,20 @@ def _img_url(img: Tag, base: str) -> str:
     return ""
 
 
+def _is_data_uri_only(img: Tag) -> bool:
+    """没有真实地址、只有 data: URI 的图（内联图片）。"""
+    return (img.get("src") or "").strip().lower().startswith("data:")
+
+
 MIN_SIDE = 64   # 宽和高都小于它的图（图标、表情）跳过
+MIN_HEIGHT = 24  # 高度小于它的图（分隔线等装饰）跳过
+
+
+def is_tiny(w: int | None, h: int | None) -> bool:
+    """图标、表情（宽高都小于 MIN_SIDE）或装饰线（高小于 MIN_HEIGHT）：不当正文图片。不知道的边按不小算。"""
+    if h is not None and h < MIN_HEIGHT:
+        return True
+    return w is not None and h is not None and w < MIN_SIDE and h < MIN_SIDE
 
 
 def _px(v) -> int | None:
@@ -72,11 +85,13 @@ def _px(v) -> int | None:
 
 
 def _skip_img(img: Tag, url: str) -> bool:
-    """SVG（按地址后缀）和 HTML 里标明宽高都小于 64 的图不下载。下载后才知道的 SVG / 小图由精读处理跳过。"""
-    if urlsplit(url).path.lower().endswith(".svg"):
+    """SVG（按地址后缀或 data:image/svg）和 HTML 里标明的小图 / 装饰线不下载。
+    下载后才知道的 SVG / 小图由精读处理跳过。"""
+    if url and urlsplit(url).path.lower().endswith(".svg"):
         return True
-    w, h = _px(img.get("width")), _px(img.get("height"))
-    return w is not None and h is not None and w < MIN_SIDE and h < MIN_SIDE
+    if not url and (img.get("src") or "").strip().lower().startswith("data:image/svg"):
+        return True
+    return is_tiny(_px(img.get("width")), _px(img.get("height")))
 
 
 def _norm(s: str) -> str:
@@ -158,10 +173,10 @@ class _Builder:
                 self._code(text)
             elif name == "img":
                 url = _img_url(child, self.base)
-                if not url or _skip_img(child, url):
-                    continue   # 图标、表情、SVG、只有 data: 占位的图：不占段落，也不打断所在段落
+                if (not url and not _is_data_uri_only(child)) or _skip_img(child, url):
+                    continue   # 图标、表情、装饰线、SVG、没有地址的图：不占段落，也不打断所在段落
                 self.flush()
-                self.emit(ImageRef(url))
+                self.emit(ImageRef(url) if url else IMG)   # 只有 data: URI：不下载，保留 [图]
             elif name == "table":
                 self.flush()
                 self._table(child)

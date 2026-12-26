@@ -27,7 +27,7 @@ import requests
 
 from .fetch import Getter, ImageGetter, http_get, http_get_image, http_get_page, parse_feed
 from .images import ImageError, to_png
-from .paras import MIN_SIDE, ImageRef, html_to_paras
+from .paras import ImageRef, html_to_paras, is_tiny
 from .site import SCHEMA_VERSION, dump_json, html_page, load_json
 from .util import clip, html_to_text, make_id, normalize_url, now_local, tz
 
@@ -345,8 +345,8 @@ def _fetch_image(url: str, article_url: str, cfg: dict, image_getter: ImageGette
         data, w, h = to_png(raw)
     except ImageError as e:
         return "fail", str(e)
-    if w < MIN_SIDE and h < MIN_SIDE:
-        return "skip", None            # 图标、表情
+    if is_tiny(w, h):
+        return "skip", None            # 图标、表情、装饰线
     return "ok", (data, w, h)
 
 

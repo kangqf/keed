@@ -93,6 +93,34 @@ def test_wide_image_is_scaled_to_1000_pixels_keeping_aspect_ratio(env):
     assert len(gray_levels(png(docs, aid, 1))) <= 16
 
 
+def plain_png(w: int, h: int) -> bytes:
+    """白底、每隔 100 行一条黑线的灰度 PNG（长图用；逐像素生成太慢）。"""
+    from PIL import ImageDraw
+
+    img = Image.new("L", (w, h), 255)
+    d = ImageDraw.Draw(img)
+    for y in range(0, h, 100):
+        d.line([(0, y), (w - 1, y)], fill=0, width=3)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_long_image_is_scaled_down_to_at_most_8_million_pixels_and_16384_high(env):
+    """长截图：宽度不超过 1000 之外，总像素不超过 800 万、单边不超过 16384（和 Kindle 的解码上限一致）。"""
+    site = "https://blog-a.example.com/"
+    images = FakeImages({site + "long.png": ("image/png", plain_png(800, 12000)),     # 960 万像素
+                         site + "thin.png": ("image/png", plain_png(100, 20000))})    # 200 万像素但高 20000
+
+    docs, aid, art, gh = run(env, f'<img src="{site}long.png"><img src="{site}thin.png">', images)
+
+    (w1, h1), (w2, h2) = png(docs, aid, 1).size, png(docs, aid, 2).size
+    assert 7_900_000 < w1 * h1 <= 8_000_000 and w1 <= 1000
+    assert abs(h1 / w1 - 12000 / 800) < 0.05                 # 等比缩小
+    assert h2 == 16384 and abs(w2 - 82) <= 1
+    assert art["paras"][1:] == [f"[图:1 {w1}x{h1}]", f"[图:2 {w2}x{h2}]"]
+
+
 def test_animated_gif_keeps_only_first_frame(env):
     gif = make_image(200, 120, fmt="GIF", frames=2)   # 第一帧左上方是白块，第二帧同一位置是黑块
     images = FakeImages({"https://blog-a.example.com/demo.gif": ("image/gif", gif)})
@@ -140,28 +168,34 @@ def test_image_address_from_data_src_data_original_largest_srcset_and_relative_s
     assert images.urls == list(images.routes)
 
 
-def test_svg_data_uri_and_images_smaller_than_64x64_are_skipped_without_placeholder(env):
+def test_svg_icons_and_thin_lines_are_skipped_but_data_uri_only_images_keep_placeholder(env):
+    """SVG、宽高都小于 64 的图标、高度小于 24 的装饰线直接跳过（不留占位）；
+    只有 data: URI、没有真实地址的图不下载，但保留 [图] 占位（正文里确实有一张图）。"""
     site = "https://blog-a.example.com"
     images = FakeImages({
         site + "/diagram.png": ("image/png", make_image(400, 300)),
         site + "/emoji.png": ("image/png", make_image(32, 32)),           # 下载后才知道是小图
         site + "/badge": ("image/svg+xml", b'<svg xmlns="http://www.w3.org/2000/svg"/>'),
-        site + "/thin.png": ("image/png", make_image(600, 40)),           # 一边不小于 64：保留
+        site + "/thin.png": ("image/png", make_image(600, 40)),           # 一边不小于 64、高不小于 24：保留
+        site + "/line.png": ("image/png", make_image(600, 10)),           # 下载后才知道是装饰线
     })
     body = (
         '<p>Intro <img src="/icons/logo.svg"> text <img src="data:image/png;base64,iVBORw0KGgo="> more '
-        '<img src="/icons/smile.png" width="20" height="20"> end.</p>'
+        '<img src="/icons/smile.png" width="20" height="20"> end '
+        '<img src="data:image/svg+xml,%3Csvg%3E%3C/svg%3E"> <img src="/hr.png" width="600" height="8"> tail.</p>'
         f'<img src="{site}/diagram.png"><img src="{site}/emoji.png"><img src="{site}/badge">'
-        f'<img src="{site}/thin.png">'
+        f'<img src="{site}/thin.png"><img src="{site}/line.png">'
     )
 
     docs, aid, art, gh = run(env, body, images)
 
-    assert art["paras"][1:] == ["Intro text more end.", "[图:1 400x300]", "[图:2 600x40]"]
+    assert art["paras"][1:] == ["Intro text", "[图]", "more end tail.", "[图:1 400x300]", "[图:2 600x40]"]
     assert art["images"] == [{"n": 1, "w": 400, "h": 300}, {"n": 2, "w": 600, "h": 40}]
-    # SVG 地址、data: URI、标了小尺寸的图都不下载
-    assert images.urls == [site + "/diagram.png", site + "/emoji.png", site + "/badge", site + "/thin.png"]
+    # SVG 地址、data: URI、标了小尺寸或细线尺寸的图都不下载
+    assert images.urls == [site + "/diagram.png", site + "/emoji.png", site + "/badge", site + "/thin.png",
+                           site + "/line.png"]
     assert sorted(p.name for p in (docs / "a" / aid).iterdir()) == ["1.png", "2.png"]
+    assert "图片保存 2 张、失败 0 张" in gh.comments[-1][1]
 
 
 def test_non_image_content_type_and_originals_over_5mb_keep_plain_placeholder(env):
@@ -326,3 +360,16 @@ def test_truncated_article_stays_within_60kb_and_images_after_the_cut_are_not_do
     assert 3 <= len(kept) < 12 and all(IMG_RE.match(p) for p in kept)
     assert images.urls == [f"{site}{i}.png" for i in range(9, 120, 10)][: len(kept)]
     assert art["images"][-1] == {"n": len(kept), "w": 1000, "h": 750}
+
+
+def test_crawler_image_limits_match_kindle_decoder_limits():
+    """抓取端输出的单边 / 总像素上限必须和 Kindle 端能解码的上限一致（spec「数据约定」）。"""
+    from pathlib import Path
+
+    from crawler import images as im
+
+    header = (Path(__file__).parents[1] / "kindle" / "src" / "keed_image.h").read_text(encoding="utf-8")
+    defs = dict(re.findall(r"^#define (KEED_IMAGE_MAX_\w+) (\d+)\b", header, re.M))
+    assert int(defs["KEED_IMAGE_MAX_PIXELS"]) == im.MAX_PIXELS == 8_000_000
+    assert int(defs["KEED_IMAGE_MAX_SIDE"]) == im.MAX_HEIGHT == 16384
+    assert im.MAX_WIDTH <= im.MAX_HEIGHT
