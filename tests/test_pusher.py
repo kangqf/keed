@@ -65,7 +65,7 @@ def run(tmp_path):
         env_file.write_text(env_text, encoding="utf-8")
         rec = send or Recorder()
         code = main(argv, now=now, fetch_json=site or FakeSite(), send=rec, state_path=state,
-                    environ={"KEED_ENV": str(env_file), **(environ or {})})
+                    environ={"KEED_ENV": str(env_file), **(environ or {})}, home=tmp_path)  # run 会截断 home 下的日志
         return code, rec
 
     _run.state = state
