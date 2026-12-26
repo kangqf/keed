@@ -78,7 +78,7 @@ def test_highlight_then_long_content_then_newest(env):
     assert [it["title"] for it in day["items"]] == [
         "Short hot: zero-day in Foo", "CVE-2026-12345 analysis", "Long new", "Long old", "Short new", "Undated short"]
     hot = {it["title"]: it.get("hot_kw") for it in day["items"] if it["hot"]}
-    assert hot == {"Short hot: zero-day in Foo": "zero-day", "CVE-2026-12345 analysis": "CVE-202*"}
+    assert hot == {"Short hot: zero-day in Foo": "zero-day", "CVE-2026-12345 analysis": "CVE-2026-"}
     assert day["items"][2]["len"] == 300
 
 
@@ -101,3 +101,13 @@ def test_day_page_groups_by_category_hides_empty_and_links_mark_issue(env):
     assert page.index("SSRF in FooApp") < page.index("Kubernetes escape") < page.index("Diary")
     for it in day["items"]:
         assert f"issues/new?labels=read&amp;title=read%3A%20{it['id']}" in page
+
+
+def test_only_recent_year_cves_are_highlighted(env):
+    items = run_one_feed(env, "WebSecurity", [("CVE-2026-1001 deep dive", ""), ("Revisiting CVE-2025-9999", ""),
+                                              ("Lessons from CVE-2021-44228 (Log4Shell)", "")],
+                         now=bj(2026, 12, 28, 7, 30))
+    assert items["CVE-2026-1001 deep dive"]["hot"] is True
+    assert items["CVE-2026-1001 deep dive"]["hot_kw"] == "CVE-2026-"
+    assert items["Revisiting CVE-2025-9999"]["hot"] is True        # 年初还会有大量上一年编号的 CVE
+    assert items["Lessons from CVE-2021-44228 (Log4Shell)"]["hot"] is False

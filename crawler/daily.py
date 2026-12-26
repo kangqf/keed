@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import datetime
 from pathlib import Path
 
 from .classify import Classifier
@@ -11,13 +12,13 @@ from .fetch import FeedResult, Getter, fetch_all, http_get
 from .site import load_json, prune, write_day, write_day_html, write_index
 from .sources import load_feeds
 from .state import Seen
-from .util import clip, fmt_time, make_id, norm_title, now_local
+from .util import clip, fmt_time, make_id, norm_title, now_local, tz
 
 
 def build_items(results: list[FeedResult], cfg: dict, seen: Seen, now_ts: int, today: str,
                 existing: list[dict] = ()) -> list[dict]:
     """existing：当天已经收录的文章（同一天重跑时），参与同标题去重和单源每日上限。"""
-    clf = Classifier(cfg)
+    clf = Classifier(cfg, year=datetime.fromtimestamp(now_ts, tz(cfg["timezone_offset"])).year)
     window = cfg["fetch"]["window_hours"] * 3600
     per_feed = cfg["fetch"]["max_per_feed"]
     off = cfg["timezone_offset"]
