@@ -45,6 +45,8 @@ def load_feeds(cfg: dict) -> list[Feed]:
     seen: set[str] = set()
     feeds: list[Feed] = []
     for src in cfg.get("sources", []):
+        if src.get("enabled", True) is False:
+            continue
         path = root / src["file"]
         if not path.exists():
             print(f"[!] OPML 不存在，跳过：{path}")
