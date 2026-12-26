@@ -90,3 +90,65 @@ def env(tmp_path):
 
 def read_json(path: Path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+class FakeImages:
+    """图片下载的假实现，签名同 crawler.fetch.http_get_image：(url, cfg, headers) → (Content-Type, 原始字节)。
+    记录每次请求的 URL 和请求头；未登记的 URL 抛出与 requests 相同类型的 HTTPError（真实实现 raise_for_status）。"""
+
+    def __init__(self, routes: dict[str, tuple[str, bytes]] | None = None):
+        self.routes = dict(routes or {})
+        self.calls: list[tuple[str, dict]] = []
+
+    def __call__(self, url: str, cfg: dict, headers: dict) -> tuple[str, bytes]:
+        import requests
+
+        self.calls.append((url, dict(headers)))
+        if url not in self.routes:
+            resp = requests.Response()
+            resp.status_code, resp.url, resp.reason = 404, url, "Not Found"
+            raise requests.HTTPError(f"404 Client Error: Not Found for url: {url}", response=resp)
+        return self.routes[url]
+
+    @property
+    def urls(self) -> list[str]:
+        return [u for u, _ in self.calls]
+
+
+def make_image(w: int, h: int, fmt: str = "PNG", mode: str = "RGB", frames: int = 1) -> bytes:
+    """用 Pillow 生成测试图片：彩色渐变 + 几块实色，像素值远多于 16 级（用来验证灰度量化）。"""
+    import io
+
+    from PIL import Image, ImageDraw
+
+    imgs = []
+    for f in range(frames):
+        img = Image.new("RGB", (w, h))
+        px = img.load()
+        for y in range(h):
+            for x in range(w):
+                px[x, y] = ((x * 255) // max(w - 1, 1), (y * 255) // max(h - 1, 1), (f * 97) % 256)
+        d = ImageDraw.Draw(img)
+        d.rectangle([w // 8, h // 8, w // 3, h // 3], fill=(255, 255, 255) if f == 0 else (0, 0, 0))
+        d.ellipse([w // 2, h // 2, w - 4, h - 4], fill=(30, 60, 200))
+        if mode == "RGBA":
+            img = img.convert("RGBA")
+            img.putalpha(Image.new("L", (w, h), 0).point(lambda _: 0))  # 全透明
+            d = ImageDraw.Draw(img)
+            d.rectangle([0, 0, w // 2, h // 2], fill=(0, 0, 0, 255))   # 左上角不透明黑块
+        imgs.append(img)
+    buf = io.BytesIO()
+    if fmt == "GIF" and frames > 1:
+        imgs[0].save(buf, "GIF", save_all=True, append_images=imgs[1:], duration=100, loop=0)
+    else:
+        imgs[0].save(buf, fmt)
+    return buf.getvalue()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_image_download(monkeypatch):
+    """没有显式传 image_getter 的测试不能碰真网络：默认的图片下载一律 404。"""
+    import crawler.reading as reading
+
+    if hasattr(reading, "http_get_image"):
+        monkeypatch.setattr(reading, "http_get_image", FakeImages())

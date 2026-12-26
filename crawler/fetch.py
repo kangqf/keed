@@ -102,6 +102,31 @@ def http_get_page(url: str, cfg: dict) -> bytes:
             return _download(s, url, f, PAGE_ACCEPT)
 
 
+IMAGE_ACCEPT = "image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8"
+ImageGetter = Callable[[str, dict, dict], "tuple[str, bytes]"]
+
+
+def http_get_image(url: str, cfg: dict, headers: dict, max_bytes: int = 5 * 1024 * 1024) -> tuple[str, bytes]:
+    """下载一张图片（精读用）。返回 (Content-Type, 原始字节)；HTTP 错误抛 requests.HTTPError。
+
+    连接/读取超时用 cfg.fetch 里的设置，总时长不超过 total_timeout。最多读 max_bytes + 1 字节就停：
+    调用方看到长度超过 max_bytes 即可判定"原图过大"，不必把整张大图下完。"""
+    f = cfg["fetch"]
+    start = time.monotonic()
+    h = {"User-Agent": UA, "Accept": IMAGE_ACCEPT, **headers}
+    with requests.get(url, headers=h, timeout=(f["connect_timeout"], f["read_timeout"]), stream=True) as r:
+        r.raise_for_status()
+        ctype = r.headers.get("Content-Type", "")
+        buf = bytearray()
+        for chunk in r.iter_content(64 * 1024):
+            buf += chunk
+            if len(buf) > max_bytes:
+                break
+            if time.monotonic() - start > f["total_timeout"]:
+                raise TimeoutError(f"下载超过 {f['total_timeout']} 秒")
+        return ctype, bytes(buf)
+
+
 _HTML_RE = re.compile(rb"^\s*(?:<!--.*?-->\s*)*<(?:!doctype\s+html|html[\s>])", re.I | re.S)
 
 
@@ -109,8 +134,10 @@ def looks_like_html(data: bytes) -> bool:
     return bool(_HTML_RE.match(data.lstrip(b"\xef\xbb\xbf")[:4096]))
 
 
-def parse_feed(data: bytes) -> tuple[str, list[RawEntry]]:
-    d = feedparser.parse(data)
+def parse_feed(data: bytes, sanitize: bool = True) -> tuple[str, list[RawEntry]]:
+    """sanitize=False 时保留正文 HTML 的全部属性（feedparser 的清洗会删掉 data-src、srcset 等图片属性）。
+    只给精读用：正文随后只经 html_to_paras 转成纯文本段落，不会原样输出到网页。"""
+    d = feedparser.parse(data, sanitize_html=sanitize)
     if not d.entries and (not d.get("version") or d.bozo):
         # 绝大多数是源已失效、被重定向到首页或 WAF 挑战页，返回的是 HTML
         if looks_like_html(data):

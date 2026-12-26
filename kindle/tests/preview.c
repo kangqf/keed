@@ -40,7 +40,7 @@ typedef struct {
     int n_keed_list;           /* keed 待读列表请求次数 */
     int n_keed_article;        /* keed 全文请求次数 */
     /* 待读列表回放：0 = 样本 reading.json（第一次进入）；
-     * 1 = 第二次进入：新增 0a1b2c3d4e5f、移除 cf2293cd6388；
+     * 1 = 第二次进入：新增 0a1b2c3d4e5f、移除 35a6018df9b8 和 cf2293cd6388；
      * 2 = 在 1 的基础上再加一篇 e1e2e3e4e5e6（站点上还没有全文，回 404） */
     int keed_list_variant;
     int keed_list_version;     /* 非 0 时把待读列表的 "v":1 换成 "v":N（模拟数据格式升级） */
@@ -48,6 +48,10 @@ typedef struct {
     char last_keed_list_url[512];
     char last_keed_article_url[512];
 } FakeCtx;
+
+/* keed: 跨端样本里票 13 新增的带图文章（待读列表第 1 篇） */
+#define KEED_IMG_ID "35a6018df9b8"
+#define KEED_IMG_TITLE "某 CMS 前台 SQL 注入：从补丁对比到利用"
 
 /* keed: 第二次进入时待读列表里新增的一篇：列表与全文的字段形状照抄跨端样本（tests/fixtures/reading） */
 #define KEED_NEW_ID "0a1b2c3d4e5f"
@@ -1238,15 +1242,15 @@ int main(int argc, char **argv) {
         tap_u(&app, &pc, "keed_sync", 300, HOME_CARD_CY(0));
         CHECK(app.screen == SCREEN_LIST && app.modal == 0, "keed 卡片进入待读列表");
         CHECK(fake.n_keed_list == 1, "进入时拉取 1 次待读列表");
-        CHECK(fake.n_keed_article == 3 &&
-                  strcmp(fake.keed_ids, "ce9ff8e08369,f0526f8c2085,cf2293cd6388,") == 0,
-              "第一次进入按列表顺序依次下载全部 3 篇全文");
-        CHECK(strstr(pc.modal_log, "同步 0/3|同步 1/3|同步 2/3|同步 3/3|") != NULL,
-              "加载提示依次显示「同步 0/3」→「同步 3/3」，每下载完一篇更新一次");
-        CHECK(keed_cache_has_article(home, "ce9ff8e08369") && keed_cache_has_article(home, "f0526f8c2085") &&
-                  keed_cache_has_article(home, "cf2293cd6388"),
-              "3 篇全文都进了本地缓存");
-        CHECK(keed_cache_count(home) == 3, "最新待读列表已保存到本地（3 篇）");
+        CHECK(fake.n_keed_article == 4 &&
+                  strcmp(fake.keed_ids, KEED_IMG_ID ",ce9ff8e08369,f0526f8c2085,cf2293cd6388,") == 0,
+              "第一次进入按列表顺序依次下载全部 4 篇全文");
+        CHECK(strstr(pc.modal_log, "同步 0/4|同步 1/4|同步 2/4|同步 3/4|同步 4/4|") != NULL,
+              "加载提示依次显示「同步 0/4」→「同步 4/4」，每下载完一篇更新一次");
+        CHECK(keed_cache_has_article(home, KEED_IMG_ID) && keed_cache_has_article(home, "ce9ff8e08369") &&
+                  keed_cache_has_article(home, "f0526f8c2085") && keed_cache_has_article(home, "cf2293cd6388"),
+              "4 篇全文都进了本地缓存");
+        CHECK(keed_cache_count(home) == 4, "最新待读列表已保存到本地（4 篇）");
         {
             char off_dir[600];
             snprintf(off_dir, sizeof(off_dir), "%s/offline/ce9ff8e08369.json", home);
@@ -1255,20 +1259,23 @@ int main(int argc, char **argv) {
         CHECK(strncmp(fake.last_keed_list_url, KEED_ROOT "/reading.json?_t=", strlen(KEED_ROOT "/reading.json?_t=")) == 0,
               "待读列表走默认站点根并带 _t 防缓存参数");
         CHECK(app.list_title && strcmp(app.list_title, "keed · 精读") == 0, "待读列表标题 keed · 精读");
-        CHECK(app.items.n == 3 && app.has_more == 0 && app.list_pages == 1, "待读列表 3 篇、1 页、没有加载更多");
-        CHECK(row_kind(&app, 0, "keed") && row_kind(&app, 1, "keed") && row_kind(&app, 2, "keed"),
+        CHECK(app.items.n == 4 && app.has_more == 0 && app.list_pages == 1, "待读列表 4 篇、1 页、没有加载更多");
+        CHECK(row_kind(&app, 0, "keed") && row_kind(&app, 1, "keed") && row_kind(&app, 2, "keed") &&
+                  row_kind(&app, 3, "keed"),
               "待读列表条目类型为 keed");
-        CHECK(app.items.n == 3 && strcmp(app.items.v[0].title, "Weekly security news roundup") == 0 &&
-                  strcmp(app.items.v[1].title, "某 OA 前台反序列化漏洞分析") == 0 &&
-                  strcmp(app.items.v[2].title, "Fuzzing the kernel network stack") == 0,
+        CHECK(app.items.n == 4 && strcmp(app.items.v[0].title, KEED_IMG_TITLE) == 0 &&
+                  strcmp(app.items.v[1].title, "Weekly security news roundup") == 0 &&
+                  strcmp(app.items.v[2].title, "某 OA 前台反序列化漏洞分析") == 0 &&
+                  strcmp(app.items.v[3].title, "Fuzzing the kernel network stack") == 0,
               "待读列表条目与样本一致、顺序不变");
-        CHECK(app.items.n == 3 && strcmp(app.items.v[1].source, "安全客博客") == 0 &&
-                  strcmp(app.items.v[1].time_text, "12-27 21:15") == 0,
+        CHECK(app.items.n == 4 && strcmp(app.items.v[2].source, "安全客博客") == 0 &&
+                  strcmp(app.items.v[2].time_text, "12-27 21:15") == 0,
               "待读列表条目带来源与时间");
 
-        tap_u(&app, &pc, "keed_reader_1", 300, row_center_y(&app, 0));
-        CHECK(app.screen == SCREEN_READER && app.reader_index == 0 && app.modal == 0, "点第 1 篇进入阅读页");
-        CHECK(fake.n_keed_article == 3, "打开文章直接读本地缓存，不再请求全文");
+        /* 第 1 篇是票 13 新增的带图文章（最后从第 2 篇往前翻进去检查），先从第 2 篇开始 */
+        tap_u(&app, &pc, "keed_reader_1", 300, row_center_y(&app, 1));
+        CHECK(app.screen == SCREEN_READER && app.reader_index == 1 && app.modal == 0, "点第 2 篇进入阅读页");
+        CHECK(fake.n_keed_article == 4, "打开文章直接读本地缓存，不再请求全文");
         CHECK(app.rdoc.title && strcmp(app.rdoc.title, "Weekly security news roundup") == 0, "阅读页标题");
         CHECK(app.rdoc.nparas == 7 &&
                   strcmp(app.rdoc.paras[0],
@@ -1297,25 +1304,25 @@ int main(int argc, char **argv) {
         tap_u(&app, &pc, "keed_menu", DOTS_X, DOTS_Y);
         pc.capture = 1;
         tap_u(&app, &pc, "keed_reader_2", MENU_FONT_ROW_X, menu_row_cy(1));
-        CHECK(app.screen == SCREEN_READER && app.reader_index == 1 && app.rdoc.title &&
+        CHECK(app.screen == SCREEN_READER && app.reader_index == 2 && app.rdoc.title &&
                   strcmp(app.rdoc.title, "某 OA 前台反序列化漏洞分析") == 0,
-              "菜单「下一篇」切到第 2 篇");
-        CHECK(fake.n_keed_article == 3, "下一篇也读缓存");
-        CHECK(app.nrpages >= 2 && app.reader_page == 0, "第 2 篇长文分多页、从第 1 页开始");
+              "菜单「下一篇」切到第 3 篇");
+        CHECK(fake.n_keed_article == 4, "下一篇也读缓存");
+        CHECK(app.nrpages >= 2 && app.reader_page == 0, "第 3 篇长文分多页、从第 1 页开始");
         tap_u(&app, &pc, "keed_reader_2_p2", 300, 420);
-        CHECK(app.reader_page == 1 && app.reader_index == 1, "点按正文翻到下一页");
+        CHECK(app.reader_page == 1 && app.reader_index == 2, "点按正文翻到下一页");
         pc.label = "keed_reader_2_back";
         pc.capture = 0;
         app_key(&app, APP_KEY_LEFT);
-        CHECK(app.reader_page == 0 && app.reader_index == 1, "左键翻回上一页");
+        CHECK(app.reader_page == 0 && app.reader_index == 2, "左键翻回上一页");
         int guard = 0;
         while (app.reader_page + 1 < app.nrpages && guard++ < 50) tap_u(&app, &pc, "keed_flip", 300, 420);
-        CHECK(app.reader_page == app.nrpages - 1, "翻到第 2 篇最后一页");
+        CHECK(app.reader_page == app.nrpages - 1, "翻到第 3 篇最后一页");
         pc.capture = 1;
         tap_u(&app, &pc, "keed_reader_3", 300, 420);
-        CHECK(app.reader_index == 2 && app.reader_page == 0 && app.rdoc.title &&
+        CHECK(app.reader_index == 3 && app.reader_page == 0 && app.rdoc.title &&
                   strcmp(app.rdoc.title, "Fuzzing the kernel network stack") == 0,
-              "最后一页继续翻页进入下一篇（第 3 篇）");
+              "最后一页继续翻页进入下一篇（第 4 篇）");
         CHECK(reader_has_line(&app, "    $ ./syz-manager -config my.cfg") &&
                   reader_has_line(&app, "    starting 8 VMs"),
               "4 空格缩进的代码行原样排版（开头空格未被吃掉）");
@@ -1323,34 +1330,46 @@ int main(int argc, char **argv) {
                   reader_has_line(&app, "• QEMU with KASAN enabled"),
               "[图]、小标题、列表项原样排版");
         tap_u(&app, &pc, "keed_reader_3_p2", 300, 420);
-        CHECK(app.reader_index == 2 && app.reader_page == 1, "第 3 篇翻到第 2 页（代码行与 [图] 所在页）");
+        CHECK(app.reader_index == 3 && app.reader_page == 1, "第 4 篇翻到第 2 页（代码行与 [图] 所在页）");
 
         pc.capture = 0;
         tap_u(&app, &pc, "keed_menu_last", DOTS_X, DOTS_Y);
         pc.capture = 1;
         tap_u(&app, &pc, "keed_last_toast", MENU_FONT_ROW_X, menu_row_cy(1));
-        CHECK(app.reader_index == 2 && app.toast && strcmp(app.toast, "已经是最后一篇了") == 0,
+        CHECK(app.reader_index == 3 && app.toast && strcmp(app.toast, "已经是最后一篇了") == 0,
               "最后一篇再点「下一篇」提示已经是最后一篇");
-        CHECK(fake.n_keed_article == 3 && fake.n_keed_list == 1, "到底时不再请求全文或列表");
+        CHECK(fake.n_keed_article == 4 && fake.n_keed_list == 1, "到底时不再请求全文或列表");
         pc.capture = 0;
         tap_u(&app, &pc, "keed_menu_prev", DOTS_X, DOTS_Y);
         tap_u(&app, &pc, "keed_prev_article", MENU_FONT_ROW_X, menu_row_cy(0));
-        CHECK(app.reader_index == 1 && app.rdoc.title &&
+        CHECK(app.reader_index == 2 && app.rdoc.title &&
                   strcmp(app.rdoc.title, "某 OA 前台反序列化漏洞分析") == 0,
-              "菜单「上一篇」回到第 2 篇");
+              "菜单「上一篇」回到第 3 篇");
         pc.label = "keed_prev_key";
         app_key(&app, APP_KEY_LEFT);
-        CHECK(app.reader_index == 0 && app.rdoc.title &&
+        CHECK(app.reader_index == 1 && app.rdoc.title &&
                   strcmp(app.rdoc.title, "Weekly security news roundup") == 0,
               "第 1 页再往前翻进入上一篇");
+        /* 票 13 的带图文章：票 14 之前 [图:N WxH] 占位按普通文字排版（不崩溃、不吞段落） */
+        while (app.reader_page > 0) app_key(&app, APP_KEY_LEFT);
+        pc.capture = 1;
+        pc.label = "keed_reader_img";
+        app_key(&app, APP_KEY_LEFT);
+        CHECK(app.reader_index == 0 && app.rdoc.title && strcmp(app.rdoc.title, KEED_IMG_TITLE) == 0 &&
+                  app.rdoc.nparas == 7,
+              "再往前进入第 1 篇（带图文章，7 段）");
+        CHECK(reader_has_line(&app, "[图:1 1000x563]") && reader_has_line(&app, "[图:2 480x320]") &&
+                  reader_has_line(&app, "■ 补丁对比"),
+              "图片占位 [图:N WxH] 暂按普通文字原样排版");
+        pc.capture = 0;
 
         tap_u(&app, &pc, "keed_list_back", 80, 30);
-        CHECK(app.screen == SCREEN_LIST && app.items.n == 3, "阅读页返回待读列表");
+        CHECK(app.screen == SCREEN_LIST && app.items.n == 4, "阅读页返回待读列表");
         pc.capture = 1;
         tap_u(&app, &pc, "home_keed_count", 80, 30);
         CHECK(app.screen == SCREEN_HOME, "待读列表返回书架");
         app_keed_card_sub(&app, sub, sizeof(sub));
-        CHECK(strcmp(sub, "待读 3 篇 · 安全资讯精读") == 0, "书架 keed 卡片显示待读 3 篇");
+        CHECK(strcmp(sub, "待读 4 篇 · 安全资讯精读") == 0, "书架 keed 卡片显示待读 4 篇");
 
         /* 第二次进入：列表里多了 1 篇、少了 1 篇 → 只下载新增的那篇，删掉被移除的缓存 */
         fake.keed_list_variant = 1;
@@ -1359,10 +1378,11 @@ int main(int argc, char **argv) {
         pc.capture = 0;
         tap_u(&app, &pc, "keed_sync_again", 300, HOME_CARD_CY(0));
         CHECK(app.screen == SCREEN_LIST && fake.n_keed_list == 2, "重新进入会重新拉取待读列表");
-        CHECK(fake.n_keed_article == 4 && strcmp(fake.keed_ids, KEED_NEW_ID ",") == 0,
+        CHECK(fake.n_keed_article == 5 && strcmp(fake.keed_ids, KEED_NEW_ID ",") == 0,
               "第二次进入只下载新增的 1 篇");
         CHECK(strstr(pc.modal_log, "同步 0/1|同步 1/1|") != NULL, "第二次同步进度为「同步 1/1」");
-        CHECK(!keed_cache_has_article(home, "cf2293cd6388"), "列表里移除的文章，本地全文缓存被删除");
+        CHECK(!keed_cache_has_article(home, "cf2293cd6388") && !keed_cache_has_article(home, KEED_IMG_ID),
+              "列表里移除的文章，本地全文缓存被删除");
         CHECK(keed_cache_has_article(home, KEED_NEW_ID) && keed_cache_has_article(home, "ce9ff8e08369") &&
                   keed_cache_has_article(home, "f0526f8c2085"),
               "新增的与仍在列表里的全文都在缓存里");
@@ -1372,7 +1392,7 @@ int main(int argc, char **argv) {
         CHECK(keed_cache_count(home) == 3, "最新列表覆盖保存");
         tap_u(&app, &pc, "keed_new_reader", 300, row_center_y(&app, 0));
         CHECK(app.screen == SCREEN_READER && app.rdoc.title && strcmp(app.rdoc.title, KEED_NEW_TITLE) == 0 &&
-                  app.rdoc.nparas == 3 && fake.n_keed_article == 4,
+                  app.rdoc.nparas == 3 && fake.n_keed_article == 5,
               "新增的一篇从缓存打开");
         tap_u(&app, &pc, "keed_new_back", 80, 30);
         tap_u(&app, &pc, "keed_new_home", 80, 30);
