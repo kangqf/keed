@@ -18,19 +18,24 @@ retention:
   seen_days: 90          # state/seen.tsv 保留天数
 
 # 订阅源：file 为仓库内 OPML；url 为上游地址（refresh-opml 工作流用来更新本地副本）
+# enabled: false 表示每日抓取暂不加载（票 01 只用 CustomRSS 打通链路，票 02 再接入全量合集）
 sources:
   - name: CustomRSS
     file: config/rss/CustomRSS.opml
   - name: CyberSecurityRSS
+    enabled: false
     file: config/rss/CyberSecurityRSS.opml
     url: https://raw.githubusercontent.com/zer0yu/CyberSecurityRSS/master/CyberSecurityRSS.opml
   - name: Chinese-Security-RSS
+    enabled: false
     file: config/rss/Chinese-Security-RSS.opml
     url: https://raw.githubusercontent.com/zhengjim/Chinese-Security-RSS/master/Chinese-Security-RSS.opml
   - name: awesome-security-feed
+    enabled: false
     file: config/rss/awesome-security-feed.opml
     url: https://raw.githubusercontent.com/mrtouch93/awesome-security-feed/main/security_feeds.opml
   - name: wechat2rss
+    enabled: false
     file: config/rss/wechat2rss-sec.opml
     url: https://wechat2rss.xlab.app/opml/sec.opml
 
