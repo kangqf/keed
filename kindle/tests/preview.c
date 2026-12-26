@@ -1476,8 +1476,8 @@ int main(int argc, char **argv) {
         pc.label = "keed_reader_img";
         app_key(&app, APP_KEY_LEFT);
         CHECK(app.reader_index == 0 && app.rdoc.title && strcmp(app.rdoc.title, KEED_IMG_TITLE) == 0 &&
-                  app.rdoc.nparas == 7,
-              "再往前进入第 1 篇（带图文章，7 段）");
+                  app.rdoc.nparas == 9,
+              "再往前进入第 1 篇（带图文章，9 段）");
         /* keed: 票 14 [图:N WxH] 排成图片块：缩到正文宽（682 像素），比正文窄的不放大 */
         CHECK(!reader_has_line(&app, "[图:1 1000x563]") && !reader_has_line(&app, "[图:2 480x320]"),
               "图片占位不再按文字排版");
@@ -1487,11 +1487,14 @@ int main(int argc, char **argv) {
             CHECK(im1 && im1->img_w == 1000 && im1->img_h == 563 && im1->img_dw == 682 && im1->img_dh == 384,
                   "第 1 张图 1000x563 排成 682x384（正文宽）");
             CHECK(im2 && im2->img_dw == 480 && im2->img_dh == 320, "第 2 张图 480x320 保持原尺寸");
-            CHECK(app.nrpages == 5 && p1 == 3 && p2 == 3, "100% 字号：共 5 页，两张图都在第 4 页");
+            CHECK(app.nrpages == 5 && p1 == 3 && p2 == 4, "100% 字号：共 5 页，第 1 张图在第 4 页、第 2 张在第 5 页");
             CHECK(page_has_line(&app, 2, "■ 补丁对比") && im1 && im1->y == 88 && app.rpages[3].lines[0].type == 3,
                   "第 1 张图在第 3 页末尾放不下：整块挪到第 4 页顶部（不切开），小标题留在第 3 页");
-            CHECK(page_has_line(&app, p2, "■ 复现过程") && page_line_y(&app, p2, "■ 复现过程") < im2->y,
-                  "第 2 张图排在小标题「■ 复现过程」后面");
+            CHECK(page_has_line(&app, p1, "[图]") && page_line_y(&app, p1, "[图]") > im1->y &&
+                      page_line_y(&app, p1, "[图]") < page_line_y(&app, p1, "■ 复现过程"),
+                  "两张图之间下载失败的那张排成「[图]」文字（不占编号，后面那张仍是第 2 张）");
+            CHECK(page_has_line(&app, p2 - 1, "■ 复现过程") && im2 && im2->y == 88 && app.rpages[p2].lines[0].type == 3,
+                  "第 2 张图在小标题「■ 复现过程」所在页放不下：整块挪到下一页顶部");
             CHECK(images_clear_of_text(&app), "图片块不和文字重叠、不压页脚");
             CHECK(text_fits_footer(&app), "带图文章正文不压页脚");
             /* 翻到第 1 张图所在页渲染：像素来自 PNG（样本白块中心 255、椭圆中心 68、左上角 0） */
@@ -1521,14 +1524,15 @@ int main(int argc, char **argv) {
             int q1 = reader_image_page(&app, 1, &im1), q2 = reader_image_page(&app, 2, &im2);
             CHECK(app.font_pct == 150 && app.nrpages == 8 && q1 == 6 && q2 == 7,
                   "150% 字号：共 8 页，第 1 张图从第 4 页移到第 7 页，第 2 张图到第 8 页");
-            CHECK(app.reader_page == q1, "改字号后停在第 1 张图所在页（原来这页的页首就是这张图）");
+            CHECK(app.reader_page == q2, "改字号后停在第 2 张图所在页（原来这页的页首就是这张图）");
             CHECK(im1 && im1->img_dw == 682 && im1->img_dh == 384 && im2 && im2->img_dw == 480 && im2->img_dh == 320,
                   "改字号不改变图片尺寸");
             CHECK(images_clear_of_text(&app) && text_fits_footer(&app), "150% 下图片不和文字重叠、不压页脚");
             pc.capture = 0;
             tap_u(&app, &pc, "keed_img_font100", 300, picker_row_cy(&app, preset_index(100)));
-            CHECK(app.font_pct == 100 && reader_image_page(&app, 1, NULL) == 3 && app.reader_page == 3,
-                  "改回 100%：第 1 张图回到第 4 页，阅读位置跟着回来");
+            CHECK(app.font_pct == 100 && reader_image_page(&app, 1, NULL) == 3 && reader_image_page(&app, 2, NULL) == 4 &&
+                      app.reader_page == 4,
+                  "改回 100%：两张图回到第 4、5 页，阅读位置跟着第 2 张图回来");
             tap_u(&app, &pc, "keed_img_settings_close", 80, 96);
             CHECK(app.reader_panel == 0, "关闭字号面板");
         }

@@ -236,6 +236,7 @@ WEEKLY_PAGE = (
 FEED_WX = "https://wechat2rss.example.com/feed/keed-fixture.xml"
 WX_IMG_1 = "https://mmbiz.qpic.cn/mmbiz_png/keedFixture01/640?wx_fmt=png"
 WX_IMG_2 = "https://mmbiz.qpic.cn/mmbiz_gif/keedFixture02/640?wx_fmt=gif"
+WX_IMG_FAIL = "https://mmbiz.qpic.cn/mmbiz_png/keedFixtureGone/640?wx_fmt=png"   # 下载失败（404）
 WX_HTML = (
     "<section><p>某 CMS 在最新版本里悄悄修复了一处前台 SQL 注入。本文从补丁对比入手，定位漏洞点并给出利用条件。"
     + "补丁只改动了一行参数过滤，但影响所有使用默认配置的站点。" * 20 + "</p>"
@@ -243,6 +244,8 @@ WX_HTML = (
     '<p><img class="rich_pages wxw-img" src="data:image/svg+xml,%3C%3Fxml%20version%3D%271.0%27%3F%3E" '
     f'data-src="{WX_IMG_1}" data-ratio="0.5625" data-w="1600"></p>'
     "<p>左边是旧版本，右边是新版本，新增了对 order 参数的白名单校验。</p>"
+    f'<p><img src="data:image/svg+xml,%3Csvg%3E%3C/svg%3E" data-src="{WX_IMG_FAIL}"></p>'
+    "<p>上图是补丁里新增的白名单（原图已失效）。</p>"
     "<h2>复现过程</h2>"
     f'<p><img src="data:image/svg+xml,%3Csvg%3E%3C/svg%3E" data-src="{WX_IMG_2}" data-type="gif"></p>'
     "<p>动图演示了从注入点到读出管理员密码哈希的全过程。</p></section>"
@@ -288,7 +291,8 @@ def test_cross_end_samples_match_committed_fixtures(env):
     ])
     # 周报的 feed 只有摘要，走原网页回退（页面里有引用和表格，样本覆盖阅读器要处理的全部段落形态）
     pages = FakeHTTP({"https://blog-a.example.com/p/weekly-52": WEEKLY_PAGE})
-    # 公众号文章的两张图：1600x900 的 PNG（缩到 1000 宽；不用 JPEG，免得不同 libjpeg 解码出的像素不同）和两帧 GIF（只取第一帧）；另外两篇里的图下载失败（404）
+    # 公众号文章的两张图：1600x900 的 PNG（缩到 1000 宽；不用 JPEG，免得不同 libjpeg 解码出的像素不同）和两帧 GIF（只取第一帧）；
+    # 两张之间的 WX_IMG_FAIL 和另外两篇里的图下载失败（404）
     images = FakeImages({WX_IMG_1: ("image/png", make_image(1600, 900)),
                          WX_IMG_2: ("image/gif", make_image(480, 320, fmt="GIF", frames=2))})
     for n in (41, 42, 43, 44):
@@ -320,7 +324,8 @@ def test_cross_end_samples_match_committed_fixtures(env):
     assert [it["issue"] for it in read_json(docs / "reading.json")["items"]] == [44, 43, 42, 41]
     # 带图的那篇：占位、images 字段、PNG 文件三者一致
     wx = read_json(FIXTURES / "a" / f"{items['某 CMS 前台 SQL 注入：从补丁对比到利用']}.json")
-    assert [p for p in wx["paras"] if p.startswith("[图")] == ["[图:1 1000x563]", "[图:2 480x320]"]
+    # 两张之间那张下载失败：写 [图]、不占编号，后面那张仍是 2
+    assert [p for p in wx["paras"] if p.startswith("[图")] == ["[图:1 1000x563]", "[图]", "[图:2 480x320]"]
     assert wx["images"] == [{"n": 1, "w": 1000, "h": 563}, {"n": 2, "w": 480, "h": 320}]
     for im in wx["images"]:
         assert _png_pixels(committed[f"a/{wx['id']}/{im['n']}.png"])[0] == (im["w"], im["h"])
