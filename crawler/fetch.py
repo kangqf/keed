@@ -1,13 +1,12 @@
 """并发抓取 RSS/Atom，单篇容错（缺日期/坏条目只丢这一篇）。"""
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
-from typing import Callable
-
 import re
 import ssl
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from typing import Callable
 
 import feedparser
 import requests
