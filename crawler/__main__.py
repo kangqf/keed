@@ -20,7 +20,8 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("daily", help="每日抓取")
     d.add_argument("--data", required=True)
-    sub.add_parser("refresh-opml", help="从上游更新 OPML 副本")
+    ro = sub.add_parser("refresh-opml", help="从上游更新 OPML 副本")
+    ro.add_argument("--summary", help="把变化摘要（markdown，用作 PR 正文）写到这个文件")
     m = sub.add_parser("mark", help="处理精读 issue")
     m.add_argument("--data", required=True)
     m.add_argument("--issue", type=int, required=True)
@@ -35,7 +36,7 @@ def main(argv=None) -> int:
         return 0
     if args.cmd == "refresh-opml":
         from .opml_refresh import refresh
-        return refresh(cfg)
+        return refresh(cfg, args.summary)
     if args.cmd == "mark":
         from .reading import handle_issue
         return handle_issue(Path(args.data), cfg, args.issue)

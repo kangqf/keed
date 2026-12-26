@@ -1,0 +1,64 @@
+# 每周从上游合集更新 config/rss/*.opml，有变化就开（或更新）一个 PR，审核后再合并。
+#
+# 需要仓库设置：Settings → Actions → General → Workflow permissions 里勾选
+# "Allow GitHub Actions to create and approve pull requests"，否则 gh pr create 会报 403。
+# 用 GITHUB_TOKEN 开的 PR 不会触发其他工作流（GitHub 的限制），本仓库也没有 PR 上跑的 CI。
+name: refresh-opml
+
+on:
+  schedule:
+    - cron: "0 1 * * 1"   # 每周一 UTC 01:00 = 北京时间 09:00
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: refresh-opml
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BRANCH: bot/refresh-opml
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: 安装依赖
+        run: pip install -r requirements.txt
+
+      - name: 从上游更新 OPML
+        run: python -m crawler refresh-opml --summary "$RUNNER_TEMP/opml-summary.md"
+
+      - name: 有变化就开 PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- config/rss; then
+            echo "上游没有变化"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add config/rss
+          git commit -q -m "chore(opml): 每周从上游更新 OPML（$(TZ=Asia/Shanghai date +%F)）"
+          git push -f origin "$BRANCH"
+          state=$(gh pr view "$BRANCH" --json state -q .state 2>/dev/null || true)
+          if [ "$state" = "OPEN" ]; then
+            gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/opml-summary.md"
+            echo "已更新现有 PR"
+          else
+            gh pr create --base main --head "$BRANCH" \
+              --title "chore(opml): 每周从上游更新 OPML" \
+              --body-file "$RUNNER_TEMP/opml-summary.md"
+          fi

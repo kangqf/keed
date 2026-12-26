@@ -79,6 +79,7 @@ def fmt_time(ts: int | None, offset_hours: int = 8) -> str:
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
+_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
 def html_to_text(s: str) -> str:
@@ -87,6 +88,7 @@ def html_to_text(s: str) -> str:
     s = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", s)
     s = _TAG_RE.sub(" ", s)
     s = html.unescape(s)
+    s = _CTRL_RE.sub(" ", s)  # 非法 XML 控制字符（feedparser 宽松模式会原样保留）
     return _WS_RE.sub(" ", s).strip()
 
 
