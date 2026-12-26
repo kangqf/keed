@@ -16,6 +16,14 @@
 #define CANVAS_W 800
 #define CANVAS_H 1200
 
+/* keed 精读默认站点根（与 sources.h 的 KEED_SITE_DEFAULT 一致；main 里清掉 NEWSREADER_KEED_SITE） */
+#define KEED_ROOT "https://kangqingfei.cn/keed"
+
+/* 书架卡片行心 y（设计单位）：第 0 张是 keed · 精读，其后依次 腾讯热榜 / 腾讯板块 / 头条热榜 / 头条板块 */
+#define HOME_CARD_CY(i) (146.0f + (float)(i) * 94.0f + 42.0f)
+/* 书架离线文章区第 1 行行心 y */
+#define HOME_OFFLINE_ROW0_CY (668.0f + 35.0f)
+
 typedef struct {
     const char *fixtures;
     int fail_all;
@@ -28,6 +36,11 @@ typedef struct {
     char last_qqrank_url[512]; /* 最近一次腾讯热榜请求 URL（含 _t 防缓存参数） */
     char last_qqch_url[512];   /* 最近一次腾讯板块请求 URL */
     int no_cache_seen;         /* 请求头里是否出现过 Cache-Control: no-cache */
+    int n_keed_list;           /* keed 待读列表请求次数 */
+    int n_keed_article;        /* keed 全文请求次数 */
+    int keed_article_404;      /* 非 0 时全文请求返回 HTTP 404（模拟全文缺失） */
+    char last_keed_list_url[512];
+    char last_keed_article_url[512];
 } FakeCtx;
 
 typedef struct {
@@ -93,7 +106,29 @@ static int fake_fetch(void *vctx, const HttpRequest *req, FetchResp *resp) {
     for (int hi = 0; hi < req->nheaders; hi++)
         if (req->headers[hi] && strcmp(req->headers[hi], "Cache-Control: no-cache") == 0)
             ctx->no_cache_seen = 1;
-    if (strstr(req->url, "r.inews.qq.com/gw/event/hot_ranking_list")) {
+    char keed_name[256];
+    if (strncmp(req->url, KEED_ROOT "/reading.json?", strlen(KEED_ROOT "/reading.json?")) == 0) {
+        ctx->n_keed_list++;
+        snprintf(ctx->last_keed_list_url, sizeof(ctx->last_keed_list_url), "%s", req->url);
+        name = "keed/reading.json";
+    } else if (strncmp(req->url, KEED_ROOT "/a/", strlen(KEED_ROOT "/a/")) == 0) {
+        /* 全文：<站点根>/a/<id>.json → 夹具 keed/a/<id>.json；没有这篇或要求失败时与 Pages 一样回 404 */
+        ctx->n_keed_article++;
+        snprintf(ctx->last_keed_article_url, sizeof(ctx->last_keed_article_url), "%s", req->url);
+        snprintf(keed_name, sizeof(keed_name), "keed/a/%s", req->url + strlen(KEED_ROOT "/a/"));
+        size_t kl = 0;
+        char *kdata = ctx->keed_article_404 ? NULL : slurp(ctx->fixtures, keed_name, &kl);
+        if (!kdata) {
+            resp->status = 404;
+            resp->body = xstrdup("<html><body>404 Not Found</body></html>");
+            resp->len = strlen(resp->body);
+            return 0;
+        }
+        resp->status = 200;
+        resp->body = kdata;
+        resp->len = kl;
+        return 0;
+    } else if (strstr(req->url, "r.inews.qq.com/gw/event/hot_ranking_list")) {
         ctx->n_qqrank++;
         snprintf(ctx->last_qqrank_url, sizeof(ctx->last_qqrank_url), "%s", req->url);
         name = "qq_rank.json";
@@ -422,6 +457,61 @@ static int goto_row(App *a, PreviewCtx *pc, int idx) {
     return idx - a->list_page * rows;
 }
 
+/* 阅读页任一页是否有一行文字与 text 完全相同（用于确认段落未被折行逻辑改写） */
+static int reader_has_line(const App *a, const char *text) {
+    for (int pg = 0; pg < a->nrpages; pg++)
+        for (int i = 0; i < a->rpages[pg].n; i++) {
+            const RLine *ln = &a->rpages[pg].lines[i];
+            if (ln->type == 0 && ln->text && strcmp(ln->text, text) == 0) return 1;
+        }
+    return 0;
+}
+
+/* 阅读页第 pg 页第 k 个文字行 */
+static const char *reader_text_line(const App *a, int pg, int k) {
+    if (pg < 0 || pg >= a->nrpages) return "";
+    for (int i = 0; i < a->rpages[pg].n; i++) {
+        const RLine *ln = &a->rpages[pg].lines[i];
+        if (ln->type == 0 && ln->text && k-- == 0) return ln->text;
+    }
+    return "";
+}
+
+static int hit_overlap(const Hit *p, const Hit *q) {
+    return p->x < q->x + q->w && q->x < p->x + p->w && p->y < q->y + q->h && q->y < p->y + p->h;
+}
+
+/* 书架布局：所有点击区都在屏幕内且互不重叠；5 张卡片（keed 在最上）；离线区点击区全部在卡片下方。
+ * 返回失败原因（NULL 表示通过） */
+static const char *home_layout_problem(const App *a, int *n_offline_hits) {
+    int cards = 0, card_bottom = 0, first_card_y = 1 << 30, first_card_action = -1;
+    int off_top = 1 << 30, noff = 0;
+    for (int i = 0; i < a->nhits; i++) {
+        const Hit *h = &a->hits[i];
+        if (h->x < 0 || h->y < 0 || h->x + h->w > a->canvas.w || h->y + h->h > a->canvas.h)
+            return "点击区超出屏幕";
+        for (int k = i + 1; k < a->nhits; k++)
+            if (hit_overlap(h, &a->hits[k])) return "点击区重叠";
+        if (h->action == ACT_OPEN_KEED || h->action == ACT_OPEN_FEED ||
+            h->action == ACT_OPEN_CHANNELS) {
+            cards++;
+            if (h->y + h->h > card_bottom) card_bottom = h->y + h->h;
+            if (h->y < first_card_y) {
+                first_card_y = h->y;
+                first_card_action = h->action;
+            }
+        } else if (h->action == ACT_OPEN_OFFLINE || h->action == ACT_OFFLINE_ALL) {
+            noff++;
+            if (h->y < off_top) off_top = h->y;
+        }
+    }
+    if (n_offline_hits) *n_offline_hits = noff;
+    if (cards != 5) return "书架应有 5 张卡片";
+    if (first_card_action != ACT_OPEN_KEED) return "keed 卡片应在最上方";
+    if (noff > 0 && off_top < card_bottom) return "离线文章区与卡片重叠";
+    return NULL;
+}
+
 static int open_reader_menu(App *a, PreviewCtx *pc) {
     tap_u(a, pc, "reader_menu", DOTS_X, DOTS_Y);
     return a->reader_panel;
@@ -479,6 +569,8 @@ int main(int argc, char **argv) {
         setenv("NEWSREADER_FONT_DIRS", fdir, 1);
     }
 
+    unsetenv("NEWSREADER_KEED_SITE"); /* 回放按默认站点根路由 */
+
     FakeCtx fake;
     memset(&fake, 0, sizeof(fake));
     fake.fixtures = fixtures;
@@ -507,7 +599,7 @@ int main(int argc, char **argv) {
     CHECK(app.font_name && strcmp(app.font_name, "思源黑体") == 0, "默认字体为内置思源黑体");
 
     /* 1. 腾讯新闻热榜 -> 目录（每页 10 条）-> 第 10 条 -> 返回 -> 第一篇 */
-    tap_u(&app, &pc, "list_qq_hot", 300, 198);
+    tap_u(&app, &pc, "list_qq_hot", 300, HOME_CARD_CY(1));
     CHECK(app.screen == SCREEN_LIST, "热榜进入目录");
     CHECK(pc.last_full == 0 && pc.full_frames == 0, "应用内进入目录不触发整屏带闪刷新");
     CHECK(pc.partial_frames == 1, "进入热榜的加载遮罩只做 1 次局部刷新");
@@ -816,7 +908,7 @@ int main(int argc, char **argv) {
     CHECK(app.screen == SCREEN_HOME && app.offline.n == 1, "目录返回书架并显示离线");
 
     /* 5. 离线文章读取 */
-    tap_u(&app, &pc, "reader_offline", 300, 644 + 35);
+    tap_u(&app, &pc, "reader_offline", 300, HOME_OFFLINE_ROW0_CY);
     CHECK(app.screen == SCREEN_READER && app.reader_saved == 1, "离线文章重开");
     CHECK(app.reader_index == 0 && app.rdoc.nparas > 0, "离线正文恢复");
     tap_u(&app, &pc, "list_offline", 80, 30);
@@ -832,7 +924,7 @@ int main(int argc, char **argv) {
         snprintf(prev_qqrank_url, sizeof(prev_qqrank_url), "%s", fake.last_qqrank_url);
         fake.qq_rank_fresh = 1;
         pc.capture = 1;
-        tap_u(&app, &pc, "refresh_list_qq_hot", 300, 198);
+        tap_u(&app, &pc, "refresh_list_qq_hot", 300, HOME_CARD_CY(1));
         CHECK(app.screen == SCREEN_LIST && app.list_title &&
                   strcmp(app.list_title, "腾讯新闻 · 热榜") == 0,
               "重新点进腾讯热榜进入目录");
@@ -877,7 +969,7 @@ int main(int argc, char **argv) {
     }
 
     /* 6. 板块页：腾讯 26 个板块（3 页）、头条 25 个板块（3 页），全部可翻到 */
-    tap_u(&app, &pc, "channels_qq", 300, 302);
+    tap_u(&app, &pc, "channels_qq", 300, HOME_CARD_CY(2));
     CHECK(app.screen == SCREEN_CHANNELS && app.channels_tab == 0, "进入腾讯板块");
     CHECK(app.channels_per == 12, "腾讯板块每页 12 个");
     tap_u(&app, &pc, "channels_qq_p2", 470, 868);
@@ -899,7 +991,7 @@ int main(int argc, char **argv) {
     tap_u(&app, &pc, "home_after_qq_history", 80, 30);
     CHECK(app.screen == SCREEN_HOME, "历史目录返回书架");
     pc.capture = 1;
-    tap_u(&app, &pc, "channels_qq_again", 300, 302);
+    tap_u(&app, &pc, "channels_qq_again", 300, HOME_CARD_CY(2));
     CHECK(app.screen == SCREEN_CHANNELS && app.channels_page == 0, "重新进入腾讯板块从第 1 页开始");
     pc.capture = 0;
     tap_u(&app, &pc, "channels_tt", 433, 102);
@@ -972,7 +1064,7 @@ int main(int argc, char **argv) {
     pc.capture = 1;
 
     /* 9. 今日头条热榜 -> 话题聚合 */
-    tap_u(&app, &pc, "list_tt_hot", 300, 406);
+    tap_u(&app, &pc, "list_tt_hot", 300, HOME_CARD_CY(3));
     CHECK(app.screen == SCREEN_LIST && app.items.n == 50, "头条热榜 50 条");
     CHECK(app.list_rows == 10 && app.list_pages == 5, "头条热榜每页 10 条共 5 页");
     {
@@ -1002,7 +1094,7 @@ int main(int argc, char **argv) {
         int ch0 = fake.n_qqch;
         char prev_ch_url[512];
         pc.capture = 0;
-        tap_u(&app, &pc, "channels_qq_refresh", 300, 302);
+        tap_u(&app, &pc, "channels_qq_refresh", 300, HOME_CARD_CY(2));
         tap_u(&app, &pc, "chan_qq_top_first", 157, 190);
         CHECK(app.screen == SCREEN_LIST && app.list_title &&
                   strcmp(app.list_title, "腾讯新闻 · 要闻") == 0,
@@ -1011,7 +1103,7 @@ int main(int argc, char **argv) {
         snprintf(prev_ch_url, sizeof(prev_ch_url), "%s", fake.last_qqch_url);
         tap_u(&app, &pc, "home_after_chan1", 80, 30);
         pc.capture = 1;
-        tap_u(&app, &pc, "channels_qq_refresh2", 300, 302);
+        tap_u(&app, &pc, "channels_qq_refresh2", 300, HOME_CARD_CY(2));
         tap_u(&app, &pc, "chan_qq_top_again", 157, 190);
         CHECK(app.screen == SCREEN_LIST && app.list_title &&
                   strcmp(app.list_title, "腾讯新闻 · 要闻") == 0,
@@ -1029,11 +1121,190 @@ int main(int argc, char **argv) {
     /* 10. 错误弹层 */
     fake.fail_all = 1;
     pc.capture = 1;
-    tap_u(&app, &pc, "modal_error", 300, 198);
+    tap_u(&app, &pc, "modal_error", 300, HOME_CARD_CY(1));
     CHECK(app.screen == SCREEN_HOME && app.modal == 2, "断网显示错误弹层");
     tap_u(&app, &pc, "home_after_error", 300, 450);
     CHECK(app.modal == 0 && app.screen == SCREEN_HOME, "点按关闭错误弹层");
     fake.fail_all = 0;
+
+    /* 10b. keed 精读：书架卡片 → 待读列表 → 阅读页（仓库根 tests/fixtures/reading 的跨端样本回放） */
+    {
+        char sub[128];
+        int prob_noff = 0;
+        pc.capture = 1;
+        pc.label = "home_keed";
+        app_render(&app);
+        CHECK(home_layout_problem(&app, &prob_noff) == NULL && prob_noff == 2,
+              "预览屏书架：5 张卡片 + 离线区标题行与 1 篇离线文章，点击区不重叠、不出屏");
+        app_keed_card_sub(&app, sub, sizeof(sub));
+        CHECK(strcmp(sub, "安全资讯精读 · 点按同步待读列表") == 0, "keed 卡片未同步时不显示篇数");
+        CHECK(fake.n_keed_list == 0, "书架不预取待读列表");
+
+        tap_u(&app, &pc, "keed_list", 300, HOME_CARD_CY(0));
+        CHECK(app.screen == SCREEN_LIST && app.modal == 0, "keed 卡片进入待读列表");
+        CHECK(fake.n_keed_list == 1, "进入时拉取 1 次待读列表");
+        CHECK(strncmp(fake.last_keed_list_url, KEED_ROOT "/reading.json?_t=", strlen(KEED_ROOT "/reading.json?_t=")) == 0,
+              "待读列表走默认站点根并带 _t 防缓存参数");
+        CHECK(app.list_title && strcmp(app.list_title, "keed · 精读") == 0, "待读列表标题 keed · 精读");
+        CHECK(app.items.n == 3 && app.has_more == 0 && app.list_pages == 1, "待读列表 3 篇、1 页、没有加载更多");
+        CHECK(row_kind(&app, 0, "keed") && row_kind(&app, 1, "keed") && row_kind(&app, 2, "keed"),
+              "待读列表条目类型为 keed");
+        CHECK(app.items.n == 3 && strcmp(app.items.v[0].title, "Weekly security news roundup") == 0 &&
+                  strcmp(app.items.v[1].title, "某 OA 前台反序列化漏洞分析") == 0 &&
+                  strcmp(app.items.v[2].title, "Fuzzing the kernel network stack") == 0,
+              "待读列表条目与样本一致、顺序不变");
+        CHECK(app.items.n == 3 && strcmp(app.items.v[1].source, "安全客博客") == 0 &&
+                  strcmp(app.items.v[1].time_text, "12-27 21:15") == 0,
+              "待读列表条目带来源与时间");
+
+        tap_u(&app, &pc, "keed_reader_1", 300, row_center_y(&app, 0));
+        CHECK(app.screen == SCREEN_READER && app.reader_index == 0 && app.modal == 0, "点第 1 篇进入阅读页");
+        CHECK(fake.n_keed_article == 1 &&
+                  strcmp(fake.last_keed_article_url, KEED_ROOT "/a/ce9ff8e08369.json") == 0,
+              "打开时请求这篇的全文 JSON");
+        CHECK(app.rdoc.title && strcmp(app.rdoc.title, "Weekly security news roundup") == 0, "阅读页标题");
+        CHECK(app.rdoc.nparas == 1 &&
+                  strcmp(app.rdoc.paras[0], "This week: browser 0day patched, new ransomware family.") == 0,
+              "阅读页第一段 = 全文 paras[0]");
+        CHECK(strcmp(reader_text_line(&app, 0, 0), "Weekly security news roundup") == 0,
+              "阅读页首行排出标题");
+        CHECK(text_fits_footer(&app), "keed 正文不压页脚");
+
+        pc.capture = 0;
+        tap_u(&app, &pc, "keed_menu", DOTS_X, DOTS_Y);
+        pc.capture = 1;
+        tap_u(&app, &pc, "keed_reader_2", MENU_FONT_ROW_X, menu_row_cy(1));
+        CHECK(app.screen == SCREEN_READER && app.reader_index == 1 && app.rdoc.title &&
+                  strcmp(app.rdoc.title, "某 OA 前台反序列化漏洞分析") == 0,
+              "菜单「下一篇」切到第 2 篇");
+        CHECK(fake.n_keed_article == 2 &&
+                  strcmp(fake.last_keed_article_url, KEED_ROOT "/a/f0526f8c2085.json") == 0,
+              "下一篇请求第 2 篇全文");
+        CHECK(app.nrpages >= 2 && app.reader_page == 0, "第 2 篇长文分多页、从第 1 页开始");
+        tap_u(&app, &pc, "keed_reader_2_p2", 300, 420);
+        CHECK(app.reader_page == 1 && app.reader_index == 1, "点按正文翻到下一页");
+        pc.label = "keed_reader_2_back";
+        pc.capture = 0;
+        app_key(&app, APP_KEY_LEFT);
+        CHECK(app.reader_page == 0 && app.reader_index == 1, "左键翻回上一页");
+        int guard = 0;
+        while (app.reader_page + 1 < app.nrpages && guard++ < 50) tap_u(&app, &pc, "keed_flip", 300, 420);
+        CHECK(app.reader_page == app.nrpages - 1, "翻到第 2 篇最后一页");
+        pc.capture = 1;
+        tap_u(&app, &pc, "keed_reader_3", 300, 420);
+        CHECK(app.reader_index == 2 && app.reader_page == 0 && app.rdoc.title &&
+                  strcmp(app.rdoc.title, "Fuzzing the kernel network stack") == 0,
+              "最后一页继续翻页进入下一篇（第 3 篇）");
+        CHECK(reader_has_line(&app, "    $ ./syz-manager -config my.cfg") &&
+                  reader_has_line(&app, "    starting 8 VMs"),
+              "4 空格缩进的代码行原样排版（开头空格未被吃掉）");
+        CHECK(reader_has_line(&app, "[图]") && reader_has_line(&app, "■ Setup") &&
+                  reader_has_line(&app, "• QEMU with KASAN enabled"),
+              "[图]、小标题、列表项原样排版");
+        tap_u(&app, &pc, "keed_reader_3_p2", 300, 420);
+        CHECK(app.reader_index == 2 && app.reader_page == 1, "第 3 篇翻到第 2 页（代码行与 [图] 所在页）");
+
+        pc.capture = 0;
+        tap_u(&app, &pc, "keed_menu_last", DOTS_X, DOTS_Y);
+        pc.capture = 1;
+        tap_u(&app, &pc, "keed_last_toast", MENU_FONT_ROW_X, menu_row_cy(1));
+        CHECK(app.reader_index == 2 && app.toast && strcmp(app.toast, "已经是最后一篇了") == 0,
+              "最后一篇再点「下一篇」提示已经是最后一篇");
+        CHECK(fake.n_keed_article == 3 && fake.n_keed_list == 1, "到底时不再请求全文或列表");
+        pc.capture = 0;
+        tap_u(&app, &pc, "keed_menu_prev", DOTS_X, DOTS_Y);
+        tap_u(&app, &pc, "keed_prev_article", MENU_FONT_ROW_X, menu_row_cy(0));
+        CHECK(app.reader_index == 1 && app.rdoc.title &&
+                  strcmp(app.rdoc.title, "某 OA 前台反序列化漏洞分析") == 0,
+              "菜单「上一篇」回到第 2 篇");
+        pc.label = "keed_prev_key";
+        app_key(&app, APP_KEY_LEFT);
+        CHECK(app.reader_index == 0 && app.rdoc.title &&
+                  strcmp(app.rdoc.title, "Weekly security news roundup") == 0,
+              "第 1 页再往前翻进入上一篇");
+
+        tap_u(&app, &pc, "keed_list_back", 80, 30);
+        CHECK(app.screen == SCREEN_LIST && app.items.n == 3, "阅读页返回待读列表");
+        pc.capture = 1;
+        tap_u(&app, &pc, "home_keed_count", 80, 30);
+        CHECK(app.screen == SCREEN_HOME, "待读列表返回书架");
+        app_keed_card_sub(&app, sub, sizeof(sub));
+        CHECK(strcmp(sub, "待读 3 篇 · 安全资讯精读") == 0, "书架 keed 卡片显示待读 3 篇");
+
+        /* 全文请求失败：错误弹层，不崩溃，留在待读列表 */
+        pc.capture = 0;
+        tap_u(&app, &pc, "keed_list_again", 300, HOME_CARD_CY(0));
+        CHECK(app.screen == SCREEN_LIST && fake.n_keed_list == 2, "重新进入会重新拉取待读列表");
+        fake.keed_article_404 = 1;
+        pc.capture = 1;
+        tap_u(&app, &pc, "keed_article_404", 300, row_center_y(&app, 1));
+        CHECK(app.screen == SCREEN_LIST && app.modal == 2 && app.modal_text &&
+                  strstr(app.modal_text, "HTTP 404") != NULL,
+              "全文 404 显示错误弹层并留在列表");
+        tap_u(&app, &pc, "keed_404_close", 300, 450);
+        CHECK(app.modal == 0 && app.screen == SCREEN_LIST && app.items.n == 3, "关闭弹层后列表仍在");
+        fake.keed_article_404 = 0;
+        fake.fail_all = 1;
+        pc.capture = 0;
+        tap_u(&app, &pc, "keed_article_offline", 300, row_center_y(&app, 2));
+        CHECK(app.screen == SCREEN_LIST && app.modal == 2 && app.modal_text &&
+                  strstr(app.modal_text, "模拟断网") != NULL,
+              "全文请求断网显示错误弹层");
+        tap_u(&app, &pc, "keed_offline_close", 300, 450);
+        fake.fail_all = 0;
+        CHECK(app.modal == 0 && app.screen == SCREEN_LIST, "关闭断网弹层");
+        tap_u(&app, &pc, "keed_home_after_errors", 80, 30);
+        CHECK(app.screen == SCREEN_HOME, "错误后回到书架");
+    }
+
+    /* 10c. 600×800 设计单位（缩放 1.0）书架：5 张卡片 + 离线文章区不重叠、不被挤出屏幕 */
+    {
+        char h2[512];
+        snprintf(h2, sizeof(h2), "%s-600x800", home);
+        mkdir_p(h2);
+        for (int i = 0; i < 4; i++) {
+            Item it;
+            memset(&it, 0, sizeof(it));
+            char id[32], title[64];
+            snprintf(id, sizeof(id), "layout%d", i);
+            snprintf(title, sizeof(title), "布局检查离线文章 %d", i + 1);
+            it.kind = (char *)"qq";
+            it.id = id;
+            it.title = title;
+            it.source = (char *)"腾讯新闻";
+            Doc d;
+            doc_init(&d);
+            d.title = xstrdup(title);
+            d.source = xstrdup("腾讯新闻");
+            doc_add_para(&d, xstrdup("正文"));
+            char *err = NULL;
+            store_save_article(h2, &it, &d, NULL, &err);
+            free(err);
+            doc_free(&d);
+        }
+        PreviewCtx ps;
+        memset(&ps, 0, sizeof(ps));
+        ps.outdir = outdir;
+        ps.capture = 1;
+        ps.seq = 200;
+        ps.label = "home_600x800";
+        DisplayHooks sh;
+        memset(&sh, 0, sizeof(sh));
+        sh.present = present_hook;
+        sh.ctx = &ps;
+        App small;
+        app_init(&small, 600, 800, font, h2, fake_fetch, &fake, sh);
+        app_start(&small);
+        int noff = 0;
+        const char *prob = home_layout_problem(&small, &noff);
+        if (prob) fprintf(stderr, "  600x800 书架布局：%s\n", prob);
+        CHECK(small.offline.n == 4, "600×800 书架有 4 篇离线文章");
+        CHECK(prob == NULL, "600×800 书架：5 张卡片与离线区点击区不重叠、不出屏");
+        CHECK(noff >= 2, "600×800 书架离线区保留标题行和至少一个入口（条目或「查看全部」）");
+        app_free(&small);
+        free(ps.prev_px);
+    }
+
     CHECK(pc.full_frames == 0 && pc.last_full == 0,
           "启动及全部应用内跳转/翻页/设置面板/弹层均不触发整屏带闪刷新");
 
@@ -1113,7 +1384,7 @@ int main(int argc, char **argv) {
     /* 11b. 待机唤醒：阅读中（且打开菜单）醒来 → 回到书架、清空缓存并整屏刷新 */
     {
         pc.capture = 0;
-        tap_u(&app, &pc, "resume_open_hot", 300, 198);
+        tap_u(&app, &pc, "resume_open_hot", 300, HOME_CARD_CY(1));
         CHECK(app.screen == SCREEN_LIST && app.items.n == 50, "唤醒前进入热榜");
         tap_u(&app, &pc, "resume_open_article", 300, row_center_y(&app, 0));
         CHECK(app.screen == SCREEN_READER && app.reader_index == 0, "唤醒前进入阅读页");
@@ -1135,7 +1406,7 @@ int main(int argc, char **argv) {
         CHECK(fake.n_qqrank == rank_before_resume, "唤醒本身不发起网络请求");
         /* 唤醒回书架后重新点进热榜：重新请求最新资源 */
         pc.capture = 0;
-        tap_u(&app, &pc, "resume_reenter_hot", 300, 198);
+        tap_u(&app, &pc, "resume_reenter_hot", 300, HOME_CARD_CY(1));
         CHECK(app.screen == SCREEN_LIST && fake.n_qqrank == rank_before_resume + 1,
               "唤醒回书架后重新点进热榜会重新请求");
         pc.capture = 1;

@@ -142,6 +142,7 @@ tail -f /mnt/us/newsreader/data/run.log   # 日志：屏幕规格、fbink 路径
 |---|---|
 | `NEWSREADER_HOME` | 数据目录（默认应用目录下 `data`；离线文章在 `$HOME/offline/`） |
 | `NEWSREADER_FONTS` | 字体目录（默认 `<应用目录>/fonts/noto`） |
+| `NEWSREADER_KEED_SITE` | keed 精读站点根（默认 `https://kangqingfei.cn/keed`，编译期可用 `-DKEED_SITE_DEFAULT=...` 改默认值）；待读列表取 `<站点根>/reading.json`，全文取 `<站点根>/a/<id>.json` |
 | `NEWSREADER_FONT_DIRS` | 额外扫描的字体文件夹（冒号分隔），追加在默认的字体文件夹列表之前；供测试或自定义目录用 |
 | `NEWSREADER_APPDIR` | 应用根目录（默认由可执行文件路径推断） |
 | `NEWSREADER_FB_DEV` | 帧缓冲设备（默认 `/dev/fb0`） |

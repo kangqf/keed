@@ -49,6 +49,7 @@ enum {
     ACT_MODAL_CLOSE,
     ACT_OPEN_OFFLINE,     /* arg: index in offline list */
     ACT_OFFLINE_ALL,
+    ACT_OPEN_KEED,        /* 书架最上方「keed · 精读」卡片：拉取待读列表 */
     ACT_QUIT
 };
 
@@ -118,6 +119,8 @@ typedef struct App {
     OfflineList offline;
     int offline_loaded;
 
+    int keed_count; /* 最近一次拉到的待读篇数，-1 表示本次运行还没同步过 */
+
     int channels_tab;
     int channels_page;
     int channels_per; /* 每页频道数，渲染时计算 */
@@ -168,6 +171,8 @@ void app_set_now(App *a, long long epoch);
 /* 主循环周期调用：停留在目录页超过 10 分钟时静默重新请求最新列表（失败保留旧内容） */
 void app_tick(App *a);
 void app_reload_offline(App *a);
+/* 书架 keed 卡片的副标题（未同步过：提示点按同步；同步过：待读 N 篇） */
+void app_keed_card_sub(const App *a, char *buf, size_t cap);
 /* 待机唤醒：终止当前阅读/列表状态、清空已缓存列表与弹层，回到书架并整屏刷新 */
 void app_on_resume(App *a);
 

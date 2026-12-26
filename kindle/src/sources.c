@@ -119,6 +119,20 @@ static const Feed TT_FEEDS[] = {
 };
 #define TT_FEED_COUNT ((int)(sizeof(TT_FEEDS) / sizeof(TT_FEEDS[0])))
 
+/* keed 精读：单一数据源（不在腾讯/头条板块表里），由书架最上方的卡片进入 */
+static const Feed KEED_FEED = {"keed", "keed", "精读", "keed · 精读", FEED_KEED, NULL};
+
+const Feed *sources_keed_feed(void) { return &KEED_FEED; }
+
+const char *sources_keed_site(void) {
+    static char buf[512];
+    const char *env = getenv("NEWSREADER_KEED_SITE");
+    snprintf(buf, sizeof(buf), "%s", (env && *env) ? env : KEED_SITE_DEFAULT);
+    size_t n = strlen(buf);
+    while (n > 0 && buf[n - 1] == '/') buf[--n] = '\0';
+    return buf;
+}
+
 const Feed *sources_qq_feeds(int *n) {
     if (n) *n = QQ_FEED_COUNT;
     return QQ_FEEDS;
@@ -141,6 +155,7 @@ const Feed *sources_tt_sections(int *n) {
 
 const Feed *sources_find(const char *key) {
     if (!key) return NULL;
+    if (strcmp(key, KEED_FEED.key) == 0) return &KEED_FEED;
     for (int i = 0; i < QQ_FEED_COUNT; i++)
         if (strcmp(QQ_FEEDS[i].key, key) == 0) return &QQ_FEEDS[i];
     for (int i = 0; i < TT_FEED_COUNT; i++)
@@ -248,9 +263,29 @@ static void json_quote(Buf *b, const char *s) {
     buf_putc(b, '"');
 }
 
+void sources_build_keed_list_request(HttpRequest *req) {
+    memset(req, 0, sizeof(*req));
+    snprintf(req->method, sizeof(req->method), "GET");
+    snprintf(req->url, sizeof(req->url), "%s/reading.json?_t=%lu", sources_keed_site(),
+             cache_buster());
+    append_no_cache(req);
+}
+
+void sources_build_keed_article_request(const Item *item, HttpRequest *req) {
+    memset(req, 0, sizeof(*req));
+    snprintf(req->method, sizeof(req->method), "GET");
+    snprintf(req->url, sizeof(req->url), "%s/a/%s.json", sources_keed_site(),
+             item && item->id ? item->id : "");
+    append_no_cache(req);
+}
+
 void sources_build_request(const Feed *feed, const Cursor *cur, HttpRequest *req) {
     memset(req, 0, sizeof(*req));
     if (!feed) return;
+    if (feed->mode == FEED_KEED) {
+        sources_build_keed_list_request(req);
+        return;
+    }
     if (feed->mode == FEED_QQ_CHANNEL || feed->mode == FEED_QQ_PC) {
         int page = (cur && cur->valid && cur->page > 0) ? cur->page : 1;
         int pc = feed->mode == FEED_QQ_PC;
@@ -680,6 +715,57 @@ int sources_parse_toutiao_channel(const char *body, size_t len, ItemList *out, C
 }
 
 /* ------------------------------------------------------------------ */
+/* keed 精读 · 待读列表                                                   */
+/* ------------------------------------------------------------------ */
+
+static char *keed_str(const JVal *o, const char *key) {
+    const char *s = json_str(o, key);
+    return xstrdup(s ? s : "");
+}
+
+/* id 会拼进全文地址（以及后续的本地缓存文件名），只接受字母、数字、- 和 _ */
+static int keed_id_ok(const char *id) {
+    if (!id || !*id || strlen(id) > 64) return 0;
+    for (const char *p = id; *p; p++) {
+        char c = *p;
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              c == '-' || c == '_'))
+            return 0;
+    }
+    return 1;
+}
+
+int sources_parse_keed_list(const char *body, size_t len, ItemList *out, char **err) {
+    char *jerr = NULL;
+    JVal *root = json_parse(body ? body : "", len, &jerr);
+    free(jerr);
+    const JVal *items = root && root->type == JSON_OBJ ? json_obj_get(root, "items") : NULL;
+    if (!items || items->type != JSON_ARR) {
+        json_free(root);
+        set_err(err, "待读列表格式不正确");
+        return -1;
+    }
+    for (size_t i = 0; i < json_len(items); i++) {
+        const JVal *o = json_arr_get(items, i);
+        if (!o || o->type != JSON_OBJ) continue;
+        const char *id = json_str(o, "id");
+        if (!keed_id_ok(id)) continue;
+        Item it;
+        memset(&it, 0, sizeof(it));
+        it.kind = xstrdup("keed");
+        it.id = xstrdup(id);
+        it.title = keed_str(o, "title");
+        it.source = keed_str(o, "source");
+        it.time_text = keed_str(o, "time");
+        it.url = keed_str(o, "url");
+        it.rank = (int)i + 1;
+        itemlist_push(out, it);
+    }
+    json_free(root);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
 /* 统一分页入口                                                          */
 /* ------------------------------------------------------------------ */
 
@@ -736,6 +822,8 @@ int sources_parse_page(const Feed *feed, const char *body, size_t len, const Cur
             if (next) *next = nxt;
             return 0;
         }
+        case FEED_KEED:
+            return sources_parse_keed_list(body, len, out, err);
         default:
             set_err(err, "未知来源");
             return -1;

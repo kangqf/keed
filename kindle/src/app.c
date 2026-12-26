@@ -241,9 +241,23 @@ static void ensure_doc_title(Doc *doc, const Item *item) {
     }
 }
 
+/* keed 精读全文：请求 <站点根>/a/<id>.json，paras 直接成为段落（不经过 HTML 清洗）。
+ * 请求与解析各自独立（sources_build_keed_article_request / text_parse_keed_article），便于加本地缓存 */
+static int load_keed_article(App *a, const Item *item, Doc *doc, char **err) {
+    HttpRequest req;
+    FetchResp resp;
+    sources_build_keed_article_request(item, &req);
+    fprintf(stderr, "newsreader: 请求精读全文 %s\n", req.url);
+    if (http_get(a, &req, &resp, err) != 0) return -1;
+    int rc = text_parse_keed_article(resp.body ? resp.body : "", resp.len, item, doc, err);
+    fetch_resp_free(&resp);
+    return rc;
+}
+
 /* 加载一篇文章正文；成功返回 0，失败返回 -1 并填 *err（调用者 free） */
 static int load_detail(App *a, const Item *item, Doc *doc, char **err) {
     const char *kind = item->kind ? item->kind : "";
+    if (strcmp(kind, "keed") == 0) return load_keed_article(a, item, doc, err);
     if (strcmp(kind, "offline") == 0) {
         const char *base = (item->offline_base && *item->offline_base) ? item->offline_base : item->id;
         Item tmp;
@@ -818,10 +832,11 @@ static void open_feed(App *a, const Feed *feed, int from) {
         app_render(a);
         return;
     }
+    if (feed->mode == FEED_KEED) a->keed_count = out.n;
     if (out.n == 0) {
         itemlist_free(&out);
         modal_close(a);
-        toast_set(a, "该板块暂时没有可读文章");
+        toast_set(a, "%s", feed->mode == FEED_KEED ? "待读列表是空的" : "该板块暂时没有可读文章");
         app_render(a);
         return;
     }
@@ -1264,6 +1279,9 @@ static void app_dispatch(App *a, int action, int arg) {
             }
             open_offline_list(a);
             return;
+        case ACT_OPEN_KEED:
+            open_feed(a, sources_keed_feed(), 0);
+            return;
         case ACT_QUIT:
             a->quit = 1;
             return;
@@ -1316,21 +1334,33 @@ static int line_px(const Ui *ui, float u, int min_px) {
     return t < min_px ? min_px : t;
 }
 
+/* 书架：5 张卡片（keed · 精读 + 腾讯/头条各 2 张）从 HOME_CARD_TOP 起每张占 HOME_CARD_STEP，
+ * 离线文章区紧随其后。按 600×800 设计单位排布，PW3（约 600×810）上离线区至少还能放 1 条。 */
+#define HOME_CARD_TOP 146
+#define HOME_CARD_H 84
+#define HOME_CARD_STEP 94
+#define HOME_CARD_N 5
+
+void app_keed_card_sub(const App *a, char *buf, size_t cap) {
+    if (a->keed_count < 0) snprintf(buf, cap, "安全资讯精读 · 点按同步待读列表");
+    else snprintf(buf, cap, "待读 %d 篇 · 安全资讯精读", a->keed_count);
+}
+
 /* 书架卡片：白底 + 灰色圆角边框（不再用灰色背景块）；左侧来源徽标为黑边黑字方框 */
 static void draw_card(App *a, int y, const char *badge, const char *title, const char *sub,
                       int action, int arg) {
     Canvas *c = &a->canvas;
     Ui *ui = &a->ui;
-    int x = PAGE_M, w = CONTENT_W, h = 92;
+    int x = PAGE_M, w = CONTENT_W, h = HOME_CARD_H;
     canvas_round_frame(c, ui_u(ui, (float)x), ui_u(ui, (float)y), ui_u(ui, (float)w),
                        ui_u(ui, (float)h), ui_u(ui, 16), line_px(ui, 1.0f, 1), G_LINE);
-    int bx = x + 20, by = y + 24, bs = 44;
+    int bx = x + 20, by = y + (h - 44) / 2, bs = 44;
     canvas_round_frame(c, ui_u(ui, (float)bx), ui_u(ui, (float)by), ui_u(ui, (float)bs),
                        ui_u(ui, (float)bs), ui_u(ui, 10), line_px(ui, 2.0f, 2), G_INK);
     ui_text_center(ui, bx + bs / 2, by + 31, badge, -1, 24, 1, G_INK);
-    a_text(a, x + 82, y + 40, title, 28, 1, G_INK);
-    ui_text_ellipsis(ui, x + 82, y + 69, sub, 18, 0, G_SUB, w - 82 - 34);
-    ui_text_right(ui, x + w - 18, y + 58, "›", -1, 32, 0, G_MUTED);
+    a_text(a, x + 82, y + 36, title, 28, 1, G_INK);
+    ui_text_ellipsis(ui, x + 82, y + 64, sub, 18, 0, G_SUB, w - 82 - 34);
+    ui_text_right(ui, x + w - 18, y + 54, "›", -1, 32, 0, G_MUTED);
     add_hit(a, x, y, w, h, action, arg);
 }
 
@@ -1349,24 +1379,28 @@ static void draw_home(App *a) {
     sources_qq_sections(&qq_secs);
     sources_tt_sections(&tt_secs);
     char sub[128];
-    int y = 152;
+    int y = HOME_CARD_TOP;
+    app_keed_card_sub(a, sub, sizeof(sub));
+    draw_card(a, y, "精", "keed · 精读", sub, ACT_OPEN_KEED, 0);
+    y += HOME_CARD_STEP;
     draw_card(a, y, "腾", "腾讯新闻 · 热榜", "实时热点榜 · 50 条", ACT_OPEN_FEED, 0 * 100 + 0);
-    y += 104;
+    y += HOME_CARD_STEP;
     snprintf(sub, sizeof(sub), "%d 个板块 · 要闻 国际 军事 财经 科技 …", qq_secs);
     draw_card(a, y, "腾", "腾讯新闻 · 板块", sub, ACT_OPEN_CHANNELS, 0);
-    y += 104;
+    y += HOME_CARD_STEP;
     draw_card(a, y, "头", "今日头条 · 热榜", "实时热点榜 · 50 条", ACT_OPEN_FEED, 1 * 100 + 0);
-    y += 104;
+    y += HOME_CARD_STEP;
     snprintf(sub, sizeof(sub), "%d 个板块 · 热点 财经 科技 体育 娱乐 …", tt_secs);
     draw_card(a, y, "头", "今日头条 · 板块", sub, ACT_OPEN_CHANNELS, 1);
 
-    int oy = 590;
+    int oy = HOME_CARD_TOP + (HOME_CARD_N - 1) * HOME_CARD_STEP + HOME_CARD_H + 8;
     a_text(a, PAGE_M, oy + 28, "离线文章", 24, 1, G_INK);
     char cnt[48];
     snprintf(cnt, sizeof(cnt), "%d 篇", a->offline.n);
     ui_text_right(ui, 556, oy + 28, cnt, -1, 18, 0, G_MUTED);
     canvas_hline(c, ui_u(ui, (float)PAGE_M), ui_u(ui, 556.0f) - 1, ui_u(ui, (float)(oy + 42)),
                  G_LINE);
+    add_hit(a, 20, oy, 560, 48, ACT_OFFLINE_ALL, 0); /* 点「离线文章 N 篇」标题行同「查看全部」 */
     int list_top = oy + 54;
     if (a->offline.n == 0) {
         a_text(a, PAGE_M, list_top + 36, "还没有离线文章，阅读时点「保存离线」即可收藏", 20, 0, G_MUTED);
@@ -2002,6 +2036,7 @@ void app_init(App *a, int w, int h, Font *font, const char *home, FetchFn fetch,
     a->need_full = 0;
     a->reader_index = -1;
     a->panel_hit_start = -1;
+    a->keed_count = -1;
     itemlist_init(&a->items);
     doc_init(&a->rdoc);
     offline_list_init(&a->offline);
@@ -2100,6 +2135,7 @@ void app_tick(App *a) {
         return;
     }
     int keep_page = a->list_page;
+    if (a->feed->mode == FEED_KEED) a->keed_count = out.n;
     itemlist_free(&a->items);
     a->items = out;
     a->cursor = next;
