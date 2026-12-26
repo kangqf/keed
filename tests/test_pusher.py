@@ -97,16 +97,22 @@ def test_categories_follow_site_order_and_empty_ones_are_hidden(run, capsys):
     assert "二进制与逆向" not in out
 
 
-def test_each_item_links_article_and_mark_for_reading(run, capsys):
+def test_each_item_shows_plain_title_bare_url_and_short_mark_link(run, capsys):
+    """SeaTalk 不支持 [文字](url)：标题用纯文字，原文和 📖 都是裸 URL（群里会自动变成可点链接）。"""
     run(["preview", "2026-12-26"])
-    out = capsys.readouterr().out
-    line = next(l for l in out.splitlines() if "Acme VPN" in l)
-    assert line.lstrip("- ").startswith("🔥")
-    assert "https://misc.example.com/acme-vpn" in line
-    assert "📖" in line
-    assert "https://github.com/kangqf/keed/issues/new?labels=read&title=read%3A%20e1962df21aa4" in line
-    ssrf = next(l for l in out.splitlines() if "SSRF" in l)
-    assert "🔥" not in ssrf
+    lines = capsys.readouterr().out.splitlines()
+    assert not any("](" in l for l in lines)
+    i = next(n for n, l in enumerate(lines) if "Acme VPN" in l)
+    assert lines[i] == "- 🔥 CVE-2026-31337: Pre-auth RCE in Acme VPN · Misc Security Blog"
+    assert lines[i + 1] == "  https://misc.example.com/acme-vpn"
+    assert lines[i + 2] == "  📖 https://kangqingfei.cn/keed/m.html#e1962df21aa4"
+    ssrf = next(l for l in lines if "SSRF" in l)
+    assert ssrf.startswith("- Exploiting SSRF")  # 没命中 highlight，不带 🔥
+
+
+def test_full_list_link_is_a_bare_url(run, capsys):
+    run(["preview", "2026-12-26"])
+    assert "完整列表：https://kangqingfei.cn/keed/day/2026-12-26.html" in capsys.readouterr().out.splitlines()
 
 
 def item(i: int, cat: str = "web", **kw) -> dict:
@@ -191,7 +197,9 @@ def test_test_command_sends_one_markdown_message_to_configured_webhook(run, caps
     assert payload["tag"] == "text"
     assert payload["text"]["format"] == 1
     content = payload["text"]["content"]
-    assert "**" in content and "](https://" in content and "\n- " in content
+    # 和摘要同一套格式：粗体、列表、裸 URL、📖 短链接，不用 [文字](url)
+    assert "**" in content and "\n- " in content and "](" not in content
+    assert f"📖 {SITE}/m.html#" in content
 
 
 @pytest.mark.parametrize("reply", [BAD_WEBHOOK_REPLY, (502, "<html>Bad Gateway</html>"), (0, "URLError: timed out")])
@@ -260,7 +268,7 @@ KEED_REPO=someone/fork
     assert webhook == "https://hook.example/quoted"
     content = payload["text"]["content"]
     assert "https://mirror.example/keed/day/2026-12-28.html" in content
-    assert "https://github.com/someone/fork/issues/new?labels=read&title=read%3A%205ec7962d88ad" in content
+    assert "📖 https://mirror.example/keed/m.html#5ec7962d88ad" in content
 
 
 def test_webhook_is_only_read_from_env_file_not_process_environment(run, capsys):
@@ -276,16 +284,18 @@ def test_missing_env_file_still_allows_preview_with_defaults(run, capsys, tmp_pa
     assert f"{SITE}/day/2026-12-28.html" in capsys.readouterr().out
 
 
-def test_text_format_sends_plain_text_with_raw_links(run):
+def test_text_format_sends_plain_text_with_bare_links(run):
     code, rec = run(["resend", "2026-12-26"], env_text="KEED_SEATALK_WEBHOOK=https://hook.example/abc\nKEED_FORMAT=text\n")
     assert code == 0
     payload = rec.calls[0][1]
     assert payload["text"]["format"] == 2
-    content = payload["text"]["content"]
-    assert "**" not in content and "](" not in content
-    assert "https://misc.example.com/acme-vpn" in content
-    assert "https://github.com/kangqf/keed/issues/new?labels=read&title=read%3A%20e1962df21aa4" in content
-    assert "https://kangqingfei.cn/keed/day/2026-12-26.html" in content
+    lines = payload["text"]["content"].splitlines()
+    assert not any("**" in l or "](" in l for l in lines)
+    assert "【漏洞与利用】（1）" in lines
+    i = lines.index("• 🔥 CVE-2026-31337: Pre-auth RCE in Acme VPN · Misc Security Blog")
+    assert lines[i + 1:i + 3] == ["  https://misc.example.com/acme-vpn",
+                                  "  📖 https://kangqingfei.cn/keed/m.html#e1962df21aa4"]
+    assert "完整列表：https://kangqingfei.cn/keed/day/2026-12-26.html" in lines
 
 
 def test_unknown_format_is_rejected(run, capsys):
@@ -351,6 +361,34 @@ def test_moderate_digest_splits_into_messages_before_reducing_items(run):
         assert all(f"T{ci * 100 + j:04d}" in holder[0] for j in range(5))
 
 
+def assert_items_whole(msgs: list[str], bullet: str = "- "):
+    """每篇的三行（标题、原文、📖）都在同一条消息里，不会被拆开。"""
+    for m in msgs:
+        lines = m.splitlines()
+        for i, l in enumerate(lines):
+            if l.startswith(bullet):
+                assert lines[i + 1].startswith("  http") and lines[i + 2].startswith("  📖 "), (i, l)
+        assert not lines[0].startswith("  ")  # 消息不从某篇的续行开始
+
+
+def test_items_stay_whole_when_a_category_is_bigger_than_one_message(run):
+    long_url = "https://ex.com/" + "p" * 700
+    items = [item(i, "web", title=f"L{i}" + "长" * 100, url=f"{long_url}/{i}", ts=1798300000 - i) for i in range(5)]
+    msgs = resend_day(run, items)
+    assert_budget(msgs)
+    assert len(msgs) >= 2
+    assert_items_whole(msgs)
+    assert all(f"L{i}" in "\n".join(msgs) for i in range(5))
+
+
+@pytest.mark.parametrize("fmt, bullet", [("markdown", "- "), ("text", "• ")])
+def test_split_messages_keep_items_whole(run, fmt, bullet):
+    msgs = resend_day(run, big_day(10, 60), env_text=f"KEED_SEATALK_WEBHOOK=https://h.example/a\nKEED_FORMAT={fmt}\n")
+    assert_budget(msgs)
+    assert len(msgs) >= 2
+    assert_items_whole(msgs, bullet)
+
+
 def test_messages_keep_category_order_across_split(run):
     msgs = resend_day(run, big_day(10, 30))
     text = "\n".join(msgs)
@@ -383,9 +421,9 @@ def _exact_day(extra_chars: int) -> list[dict]:
 
 
 def test_message_of_exactly_4000_bytes_is_sent_as_one(run):
-    # 另外 3 类各 5 篇垫底，再调 web 类 5 个 ASCII 标题的长度：每加 1 个字符整条消息多 1 字节
+    # 另外 4 类各 5 篇垫底，再调 web 类 5 个 ASCII 标题的长度：每加 1 个字符整条消息多 1 字节
     filler = [item(100 * (c + 1) + i, CATS[c]["id"], title="V" * 60, source="", ts=1798200000 - i)
-              for c in (0, 2, 3) for i in range(5)]
+              for c in (0, 2, 3, 4) for i in range(5)]
     base = resend_day(run, _exact_day(0) + filler)
     assert len(base) == 1
     pad = LIMIT - len(base[0].encode("utf-8"))
@@ -398,6 +436,27 @@ def test_message_of_exactly_4000_bytes_is_sent_as_one(run):
     assert "每类显示前 5 篇" in over[0]
 
 
+@pytest.mark.parametrize("raw, shown", [
+    ("https://mp.weixin.qq.com/s?__biz=MzA5&mid=2650&idx=1&sn=abc&chksm=8b1c&scene=21#wechat_redirect",
+     "https://mp.weixin.qq.com/s?__biz=MzA5&mid=2650&idx=1&sn=abc"),
+    ("https://Example.com/post/?id=7&utm_source=rss&utm_medium=feed&fbclid=x#section-2",
+     "https://Example.com/post/?id=7#section-2"),
+    ("https://ex.com/a?utm_campaign=x", "https://ex.com/a"),
+    ("http://ex.com/a b", "http://ex.com/a%20b"),
+])
+def test_article_url_is_shown_without_tracking_parameters(run, capsys, raw, shown):
+    preview_day(run, [item(1, "vuln", url=raw)])
+    assert f"  {shown}" in capsys.readouterr().out.splitlines()
+
+
+def test_drops_the_same_tracking_parameters_as_the_crawler_id_normalization(run, capsys):
+    from crawler.util import _DROP_PARAMS
+
+    raw = "https://ex.com/p?keep=1&" + "&".join(f"{k}=v" for k in sorted(_DROP_PARAMS)) + "&UTM_Source=x"
+    preview_day(run, [item(1, "vuln", url=raw)])
+    assert "  https://ex.com/p?keep=1" in capsys.readouterr().out.splitlines()
+
+
 def test_titles_are_not_html_escaped_and_long_titles_are_clipped(run, capsys):
     run(["preview", "2026-12-28"])
     out = capsys.readouterr().out
@@ -408,11 +467,17 @@ def test_titles_are_not_html_escaped_and_long_titles_are_clipped(run, capsys):
     assert "…" in long_line
 
 
-def test_markdown_link_text_and_url_do_not_break_link_syntax(run, capsys):
-    it = item(1, "vuln", title="[CVE-2026-1] 漏洞 [PoC]", url="https://ex.com/a_(b) c")
+def test_markdown_specials_in_title_and_source_do_not_turn_into_formatting(run, capsys):
+    it = item(1, "vuln", title="a*b*c 用 __init__ 和 `x` ~~删~~ 的 [PoC]", source="my_blog*")
     preview_day(run, [it])
-    out = capsys.readouterr().out
-    assert "[［CVE-2026-1］ 漏洞 ［PoC］](https://ex.com/a_%28b%29%20c)" in out
+    line = next(l for l in capsys.readouterr().out.splitlines() if "PoC" in l)
+    assert line == "- a＊b＊c 用 ＿＿init＿＿ 和 ｀x｀ ～～删～～ 的 [PoC] · my＿blog＊"
+
+
+def test_text_format_keeps_title_characters_as_is(run, capsys):
+    it = item(1, "vuln", title="a*b*c 用 __init__", source="my_blog")
+    preview_day(run, [it], env_text="KEED_FORMAT=text\n")
+    assert "• a*b*c 用 __init__ · my_blog" in capsys.readouterr().out.splitlines()
 
 
 def test_no_seatalk_webhook_token_in_repository():

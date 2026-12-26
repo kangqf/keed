@@ -87,6 +87,7 @@ def write_index(docs: Path, cfg: dict, updated: str) -> dict:
     _dump(docs / "index.json", idx)
     (docs / ".nojekyll").write_text("", encoding="utf-8")
     _write_index_html(docs, idx)
+    write_mark_page(docs, cfg.get("repo", ""))
     return idx
 
 
@@ -149,3 +150,31 @@ def _write_index_html(docs: Path, idx: dict) -> None:
             f'<a href="reading.html">精读列表</a> · <a href="https://github.com/{idx["repo"]}">GitHub</a></div>'
             f"<ul>{rows}</ul>")
     (docs / "index.html").write_text(_page("keed 安全资讯", body), encoding="utf-8")
+
+
+def write_mark_page(docs: Path, repo: str) -> None:
+    """docs/m.html：📖 短链接 <site>/m.html#<id> 的静态跳转页。
+
+    推送端的消息里放这个短地址，不放很长的 issue 地址。脚本从锚点取 id，必须是 12 位十六进制，
+    合法就跳到预填好 labels=read、标题 `read: <id>` 的新建 issue 页（与 mark_url 相同），否则只显示说明。
+    """
+    prefix = mark_url(repo, "")  # …&title=read%3A%20，后面接 id
+    js_prefix = json.dumps(prefix).replace("<", "\\u003c")
+    body = (
+        '<h1>keed · 标记精读</h1>'
+        '<p id="msg" class="sub">正在跳转到 GitHub 新建精读 issue…</p>'
+        '<p><a id="go" hidden>没有自动跳转就点这里</a></p>'
+        '<noscript><p>需要启用 JavaScript 才能跳转。</p></noscript>'
+        "<script>(function(){"
+        'var id=(location.hash||"").replace(/^#/,"");'
+        'var msg=document.getElementById("msg");'
+        "if(!/^[0-9a-fA-F]{12}$/.test(id)){"
+        'msg.textContent="链接无效：锚点里的文章 ID 应为 12 位十六进制（形如 m.html#e1962df21aa4），这里不跳转。";'
+        "return;}"
+        f"var url={js_prefix}+id.toLowerCase();"
+        'var go=document.getElementById("go");go.setAttribute("href",url);go.removeAttribute("hidden");'
+        "location.replace(url);"
+        "})();</script>"
+    )
+    page = _page("keed · 标记精读", body).replace("<head>", '<head><meta name="robots" content="noindex">', 1)
+    (docs / "m.html").write_text(page, encoding="utf-8")

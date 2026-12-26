@@ -5,7 +5,9 @@
 """
 from __future__ import annotations
 
-from .ranking import mark_url, rank_key
+from urllib.parse import unquote_plus
+
+from .ranking import rank_key
 
 MAX_BYTES = 4000      # 每条消息的字节上限（UTF-8）；SeaTalk 单条上限约 4096，留一点余量
 MAX_MESSAGES = 3
@@ -18,51 +20,83 @@ def _clip(s: str, n: int) -> str:
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
-def _md_text(s: str) -> str:
-    """链接文字里的方括号会打断 markdown 链接，换成全角。"""
-    return s.replace("[", "［").replace("]", "］")
+def short_mark_url(site: str, item_id: str) -> str:
+    """📖 短链接：Pages 上的静态跳转页 m.html（抓取端输出），由它跳到 GitHub 新建 read issue。"""
+    return f"{site}/m.html#{item_id}"
 
 
-def _md_url(u: str) -> str:
-    return u.replace(" ", "%20").replace("(", "%28").replace(")", "%29")
+# 跟踪参数：与抓取端 crawler/util.py 的 _DROP_PARAMS（算文章 ID 时去掉的参数）保持一致，另有 utm_* 前缀
+_TRACKING_PARAMS = {
+    "fbclid", "gclid", "spm", "ref", "ref_src", "from", "scene", "isappinstalled",
+    "chksm", "sessionid", "clicktime", "enterid", "ascene", "devicetype", "version",
+    "nettype", "lang", "exportkey", "pass_ticket", "wx_header", "sharer_shareinfo",
+    "sharer_shareinfo_first", "subscene", "source", "share_token", "mc_cid", "mc_eid",
+}
+_TRACKING_FRAGMENTS = {"wechat_redirect", "rd"}  # 微信文章地址末尾的锚点
+
+
+def clean_url(u: str) -> str:
+    """去掉跟踪参数后的原文地址。只删参数，其余（协议、域名大小写、路径、其他参数的原始编码）保持不变；
+    裸 URL 遇到空白就会被截断，空白转义掉。"""
+    u = "%20".join((u or "").split())
+    base, hash_, frag = u.partition("#")
+    if frag in _TRACKING_FRAGMENTS:
+        hash_ = frag = ""
+    path, q, query = base.partition("?")
+    if q:
+        kept = [p for p in query.split("&") if p and not _is_tracking(p.split("=", 1)[0])]
+        base = path + ("?" + "&".join(kept) if kept else "")
+    return base + hash_ + frag
+
+
+def _is_tracking(key: str) -> bool:
+    k = unquote_plus(key).lower()
+    return k.startswith("utm_") or k in _TRACKING_PARAMS
+
+
+# 标题、来源里会被 SeaTalk 当成格式的字符换成全角（实测 *x* 会变斜体；不确定是否支持反斜杠转义）
+_MD_SPECIALS = str.maketrans({"*": "＊", "_": "＿", "`": "｀", "~": "～"})
 
 
 class _Markdown:
+    bullet = "-"
+
     def title(self, s):
         return f"**{s}**"
 
-    def link(self, text, url):
-        return f"[{_md_text(text)}]({_md_url(url)})"
-
-    def full_list(self, links):  # links: [(日期, url)]
-        if len(links) == 1:
-            return self.link("完整列表", links[0][1])
-        return "完整列表：" + " · ".join(self.link(d[5:], u) for d, u in links)
+    def text(self, s):
+        return s.translate(_MD_SPECIALS)
 
     def category(self, name, total):
         return f"**{name}**（{total}）"
 
-    def item(self, it, repo):
-        fire = "🔥 " if it.get("hot") else ""
-        src = f" · {_md_text(_clip(it['source'], SOURCE_MAX))}" if it.get("source") else ""
-        return (f"- {fire}{self.link(_clip(it['title'], TITLE_MAX), it['url'])}{src} "
-                f"{self.link('📖', mark_url(repo, it['id']))}")
-
 
 class _Text:
+    bullet = "•"
+
     def title(self, s):
         return s
 
-    def full_list(self, links):
-        return "\n".join(f"完整列表{'（' + d + '）' if len(links) > 1 else ''}：{u}" for d, u in links)
+    def text(self, s):
+        return s
 
     def category(self, name, total):
         return f"【{name}】（{total}）"
 
-    def item(self, it, repo):
-        fire = "🔥 " if it.get("hot") else ""
-        src = f"（{_clip(it['source'], SOURCE_MAX)}）" if it.get("source") else ""
-        return f"• {fire}{_clip(it['title'], TITLE_MAX)}{src}\n  {it['url']}\n  📖 {mark_url(repo, it['id'])}"
+
+def _full_list(links) -> list[str]:  # links: [(日期, url)]
+    if len(links) == 1:
+        return [f"完整列表：{links[0][1]}"]
+    return ["完整列表："] + [f"{d[5:]} {u}" for d, u in links]
+
+
+def _item(r, it, site) -> str:
+    """一篇三行：标题（· 来源），原文裸 URL，📖 短链接。续行缩进两格，挂在列表项下面。"""
+    fire = "🔥 " if it.get("hot") else ""
+    src = f" · {r.text(_clip(it['source'], SOURCE_MAX))}" if it.get("source") else ""
+    return (f"{r.bullet} {fire}{r.text(_clip(it['title'], TITLE_MAX))}{src}\n"
+            f"  {clean_url(it['url'])}\n"
+            f"  📖 {short_mark_url(site, it['id'])}")
 
 
 RENDERERS = {"markdown": _Markdown(), "text": _Text()}
@@ -126,7 +160,7 @@ def _pack(blocks: list[list[str]], limit: int) -> list[str]:
     return msgs
 
 
-def build_messages(days: list[dict], *, site: str, repo: str, fmt: str = "markdown", per_cat: int = 5,
+def build_messages(days: list[dict], *, site: str, fmt: str = "markdown", per_cat: int = 5,
                    max_bytes: int = MAX_BYTES, max_messages: int = MAX_MESSAGES) -> list[str]:
     """返回要发送的消息列表：每条不超过 max_bytes 字节（UTF-8），最多 max_messages 条。
 
@@ -139,10 +173,10 @@ def build_messages(days: list[dict], *, site: str, repo: str, fmt: str = "markdo
 
     def blocks_for(n: int) -> list[list[str]]:
         head = [r.title(f"keed 安全资讯 · {label}"), f"共 {total} 篇，每类显示前 {n} 篇",
-                r.full_list([(d, f"{site}/day/{d}.html") for d in dates])]
+                *_full_list([(d, f"{site}/day/{d}.html") for d in dates])]
         if not cats:
             head.append("（没有文章）")
-        return [head] + [[r.category(name, len(items))] + [r.item(it, repo) for it in items[:n]]
+        return [head] + [[r.category(name, len(items))] + [_item(r, it, site) for it in items[:n]]
                          for name, items in cats]
 
     for n in range(max(per_cat, 1), 0, -1):
@@ -159,11 +193,29 @@ def build_messages(days: list[dict], *, site: str, repo: str, fmt: str = "markdo
 
 
 def test_message(cfg, now) -> str:
-    """格式测试消息：加粗、链接、列表、🔥/📖，用来在真实群里确认显示效果。"""
+    """格式测试消息：用和摘要相同的排版（加粗分类、列表、裸 URL、📖 短链接、特殊字符处理），
+    在真实群里确认显示效果。"""
+    r = RENDERERS[cfg.fmt]
+    sample = [
+        {"id": "000000000000", "hot": True, "source": "示例来源",
+         "title": "示例：标题里的 *星号* 和 _下划线_ 不应变成斜体，a < b && \"c\"",
+         "url": f"{cfg.site}/index.html?utm_source=keed"},
+        {"id": "ffffffffffff", "source": "", "title": "第二篇：没有 🔥，没有来源", "url": f"{cfg.site}/reading.html"},
+    ]
     return "\n".join([
-        f"**keed 格式测试** · {now:%Y-%m-%d %H:%M} · format={cfg.fmt}",
-        "如果格式生效：第一行「keed 格式测试」是粗体，下面是 3 项列表，链接文字可点击。",
-        f"- 🔥 [示例链接：keed 首页]({cfg.site}/index.html)",
-        f"- **粗体列表项** · 来源 [📖]({mark_url(cfg.repo, '000000000000')})",
-        "- 特殊字符：a < b && \"c\" & 'd' [方括号] *星号* _下划线_",
+        r.title(f"keed 格式测试 · {now:%Y-%m-%d %H:%M} · format={cfg.fmt}"),
+        "下面是一类 2 篇的示例：分类名应为粗体，每篇一个列表项，原文和 📖 都是可点的裸链接。",
+        "",
+        r.category("示例分类", 2),
+        *[_item(r, it, cfg.site) for it in sample],
+    ])
+
+
+def reminder_message(cfg, day: str) -> str:
+    """12 点后今天的数据还没生成时发的提醒（每天最多一次）。"""
+    r = RENDERERS[cfg.fmt]
+    return "\n".join([
+        r.title(f"keed 提醒 · {day}"),
+        f"今天的数据还没生成，请看 Actions 是否运行失败：https://github.com/{cfg.repo}/actions",
+        "数据生成后会照常推送当天的摘要。",
     ])
