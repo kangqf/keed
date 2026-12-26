@@ -14,8 +14,28 @@
 >   `make test && make test-san` 确认通过。只想看上游改了什么：`git fetch https://github.com/koukanana/kindle-news-reader main`
 >   后 `git diff <上次 squash 的上游 commit> FETCH_HEAD`（上次的 commit 号见 `git log --grep "git-subtree-dir: kindle"`）。
 >   **不要**用 `git subtree push` 往上游推。
-> - **keed 相对上游的改动**：`src/font.c` 的 `font_bold_sibling` 越界读修复（`make test-san` 在上游 v1.1.12 上会报
->   heap-buffer-overflow）；本段落；`PW3-BASELINE.md`。
+> - **keed 相对上游的改动**（源码里新增的函数和代码块都以 `/* keed: … */` 注释开头，Makefile 和脚本里是 `# keed:`；
+>   subtree pull 冲突时搜 `keed:` 就能找全）：
+>   - 票 08：`src/font.c` 的 `font_bold_sibling` 越界读修复（`make test-san` 在上游 v1.1.12 上会报
+>     heap-buffer-overflow）；本段落；`PW3-BASELINE.md`。
+>   - 票 09（精读打通）：`src/sources.{c,h}` 新增数据源 `FEED_KEED`（`sources_keed_feed`、站点根
+>     `sources_keed_site()`：`NEWSREADER_KEED_SITE` > 编译期 `KEED_SITE_DEFAULT`）、待读列表/全文请求
+>     `sources_build_keed_{list,article}_request`、id 白名单 `sources_keed_id_ok`、列表解析 `sources_parse_keed_list`
+>     （条目 `kind="keed"`），以及列表和全文共用的解析样板 `sources_keed_parse_root`（解析 JSON → 校验 `v==1` →
+>     检查 `items`/`paras` 是数组；版本不对返回 `KEED_ERR_VERSION`，提示「数据版本不兼容，请升级」）；
+>     `src/text.{c,h}` 新增 `text_parse_keed_article`（`paras` 直接成为段落，不经过 HTML 清洗）；
+>     `src/app.{c,h}` 书架最上方加「keed · 精读」卡片（`ACT_OPEN_KEED`、`app_keed_card_sub`），原有 4 张卡片和离线区下移
+>     （`HOME_CARD_TOP/H/STEP`，卡片 92→84 高、步长 104→94，离线区标题行可点），`load_detail` 按 `kind="keed"` 分支；
+>     `Makefile` 新增 `keed-fixtures` / `keed-fixtures-check`（`make test` 第一步校验）；
+>     `scripts/sync_keed_fixtures.sh` 把仓库根 `tests/fixtures/reading/` 同步到 `tests/fixtures/keed/`。
+>   - 票 10（离线缓存与容错）：新文件 `src/keed_cache.{c,h}`（`<home>/keed/reading.json` 和 `<home>/keed/a/<id>.json`，
+>     与「离线文章」分开；保存、读取、篇数、按待读列表清理）；`src/util.{c,h}` 新增 `write_file_atomic`（先写 `.tmp`
+>     再 rename）；`src/app.c` 的 `keed_sync` / `open_keed` / `load_keed_article`：进入列表时同步（拉列表 → 下载缺的全文 →
+>     保存列表 → 清理），拉取失败退回缓存，全文先读缓存，目录页自动刷新也走同步，启动时书架篇数读缓存；
+>     `Makefile` 的 `PORTABLE_SRC` 加 `src/keed_cache.c`。
+>   - 测试：`tests/test_core.c` 新增 keed 列表/全文/版本/缓存单元测试，`tests/preview.c` 新增精读回放
+>     （10b：卡片 → 列表 → 阅读页 → 缓存同步与清理 → 断网回退 → 版本提示；10c：600×800 书架布局检查），
+>     `tests/fixtures/keed/` 是跨端样本副本（不要手改，用 `make keed-fixtures` 同步）。
 > - **发布**：推送 `kindle-v*` tag（如 `kindle-v1.1.12-keed1`）后，`.github/workflows/kindle-release.yml` 在 ubuntu 上
 >   用 zig 0.17.1 跑 `make test-san` / `make test` / `make preview` / `make kindle`（arm-linux-musleabi 软浮点，PW3）/
 >   `make package`，把 `newsreader-kindle-<版本>.zip` 发布到 Release。tag 里带 `-` 的会标成 pre-release。

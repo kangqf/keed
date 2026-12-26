@@ -5,7 +5,7 @@
 #include <stddef.h>
 
 typedef struct {
-    char *kind;     /* "qq" | "tt_topic" | "tt_article" | "tt_micro" | "offline" | "keed" */
+    char *kind;     /* "qq" | "tt_topic" | "tt_article" | "tt_micro" | "offline" | "keed"（keed: 精读条目） */
     char *id;
     char *title;
     char *source;
@@ -40,7 +40,7 @@ typedef enum {
     FEED_TT_HOT,
     FEED_TT_CHANNEL,
     FEED_OFFLINE,
-    FEED_KEED          /* keed 精读：待读列表 reading.json，条目 kind="keed" */
+    FEED_KEED          /* keed: 精读：待读列表 reading.json，条目 kind="keed" */
 } FeedMode;
 
 typedef struct {
@@ -90,7 +90,7 @@ int sources_parse_toutiao_hot(const char *body, size_t len, ItemList *out, char 
 int sources_parse_toutiao_channel(const char *body, size_t len, ItemList *out, Cursor *next,
                                   int *has_more, char **err);
 
-/* keed 精读站点根：运行时 NEWSREADER_KEED_SITE > 编译期 KEED_SITE_DEFAULT（-D 可改），不带末尾斜杠 */
+/* keed: 精读站点根：运行时 NEWSREADER_KEED_SITE > 编译期 KEED_SITE_DEFAULT（-D 可改），不带末尾斜杠 */
 #ifndef KEED_SITE_DEFAULT
 #define KEED_SITE_DEFAULT "https://kangqingfei.cn/keed"
 #endif
@@ -104,9 +104,13 @@ void sources_build_keed_article_request(const Item *item, HttpRequest *req);
 #define KEED_DATA_VERSION 1
 #define KEED_ERR_VERSION (-2)
 #define KEED_MSG_VERSION "数据版本不兼容，请升级"
-/* 已解析的 JSON 根对象里 v 是否为 KEED_DATA_VERSION */
+/* keed: 待读列表与全文共用的解析样板：解析 JSON → 校验 v==KEED_DATA_VERSION → 检查 field 是数组。
+ * 成功返回根对象（调用者 json_free），*arr 指向 field 数组，*rc=0；
+ * 版本不对（含缺 v）返回 NULL、*rc=KEED_ERR_VERSION、*err=KEED_MSG_VERSION；
+ * 不是 JSON 对象或 field 不是数组返回 NULL、*rc=-1、*err=bad_msg */
 struct JVal;
-int sources_keed_version_ok(const struct JVal *root);
+struct JVal *sources_keed_parse_root(const char *body, size_t len, const char *field, const char *bad_msg,
+                                     const struct JVal **arr, int *rc, char **err);
 /* id 白名单：字母、数字、- 和 _，最长 64（id 会拼进全文地址，也直接作本地缓存文件名） */
 int sources_keed_id_ok(const char *id);
 /* 解析待读列表，条目 kind="keed"（id/title/source/time/url）；格式不对返回 -1，版本不对返回 KEED_ERR_VERSION */

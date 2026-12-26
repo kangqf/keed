@@ -17,10 +17,10 @@
 #define CANVAS_W 800
 #define CANVAS_H 1200
 
-/* keed 精读默认站点根（与 sources.h 的 KEED_SITE_DEFAULT 一致；main 里清掉 NEWSREADER_KEED_SITE） */
+/* keed: 精读默认站点根（与 sources.h 的 KEED_SITE_DEFAULT 一致；main 里清掉 NEWSREADER_KEED_SITE） */
 #define KEED_ROOT "https://kangqingfei.cn/keed"
 
-/* 书架卡片行心 y（设计单位）：第 0 张是 keed · 精读，其后依次 腾讯热榜 / 腾讯板块 / 头条热榜 / 头条板块 */
+/* keed: 书架卡片行心 y（设计单位）：第 0 张是 keed · 精读，其后依次 腾讯热榜 / 腾讯板块 / 头条热榜 / 头条板块 */
 #define HOME_CARD_CY(i) (146.0f + (float)(i) * 94.0f + 42.0f)
 /* 书架离线文章区第 1 行行心 y */
 #define HOME_OFFLINE_ROW0_CY (668.0f + 35.0f)
@@ -49,7 +49,7 @@ typedef struct {
     char last_keed_article_url[512];
 } FakeCtx;
 
-/* 第二次进入时待读列表里新增的一篇：列表与全文的字段形状照抄跨端样本（tests/fixtures/reading） */
+/* keed: 第二次进入时待读列表里新增的一篇：列表与全文的字段形状照抄跨端样本（tests/fixtures/reading） */
 #define KEED_NEW_ID "0a1b2c3d4e5f"
 #define KEED_NEW_TITLE "某路由器预授权 RCE 复现"
 #define KEED_NOFULL_ID "e1e2e3e4e5e6"
@@ -574,7 +574,7 @@ static int hit_overlap(const Hit *p, const Hit *q) {
     return p->x < q->x + q->w && q->x < p->x + p->w && p->y < q->y + q->h && q->y < p->y + p->h;
 }
 
-/* 书架布局：所有点击区都在屏幕内且互不重叠；5 张卡片（keed 在最上）；离线区点击区全部在卡片下方。
+/* keed: 书架布局：所有点击区都在屏幕内且互不重叠；5 张卡片（keed 在最上）；离线区点击区全部在卡片下方。
  * 返回失败原因（NULL 表示通过） */
 static const char *home_layout_problem(const App *a, int *n_offline_hits) {
     int cards = 0, card_bottom = 0, first_card_y = 1 << 30, first_card_action = -1;
@@ -1221,7 +1221,7 @@ int main(int argc, char **argv) {
     CHECK(app.modal == 0 && app.screen == SCREEN_HOME, "点按关闭错误弹层");
     fake.fail_all = 0;
 
-    /* 10b. keed 精读：书架卡片 → 待读列表 → 阅读页（仓库根 tests/fixtures/reading 的跨端样本回放） */
+    /* keed: 10b. 精读：书架卡片 → 待读列表 → 阅读页（仓库根 tests/fixtures/reading 的跨端样本回放） */
     {
         char sub[128];
         int prob_noff = 0;
@@ -1465,7 +1465,7 @@ int main(int argc, char **argv) {
         CHECK(app.screen == SCREEN_HOME, "错误后回到书架");
     }
 
-    /* 10c. 600×800 设计单位（缩放 1.0）书架：5 张卡片 + 离线文章区不重叠、不被挤出屏幕 */
+    /* keed: 10c. 600×800 设计单位（缩放 1.0）书架：5 张卡片 + 离线文章区不重叠、不被挤出屏幕 */
     {
         char h2[512];
         snprintf(h2, sizeof(h2), "%s-600x800", home);

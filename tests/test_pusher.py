@@ -54,18 +54,29 @@ class Recorder:
         return self.reply
 
 
+class FakeClock:
+    """假时钟：sleep 只把时间往前拨，不真正等待。"""
+
+    def __init__(self):
+        self.t = 0.0
+
+    def sleep(self, seconds: float) -> None:
+        self.t += seconds
+
+
 @pytest.fixture
 def run(tmp_path):
-    """run(argv, env_text=..., site=..., send=...) -> (退出码, stdout, stderr, recorder)。"""
+    """run(argv, env_text=..., site=..., send=..., clock=...) -> (退出码, recorder)。sleep 注入假时钟，测试不真正等待。"""
     env_file = tmp_path / "keed.env"
     state = tmp_path / "state.json"
 
     def _run(argv, env_text="KEED_SEATALK_WEBHOOK=https://hook.example/abc\n", site=None, send=None,
-             environ=None, now=NOW):
+             environ=None, now=NOW, clock=None):
         env_file.write_text(env_text, encoding="utf-8")
         rec = send or Recorder()
         code = main(argv, now=now, fetch_json=site or FakeSite(), send=rec, state_path=state,
-                    environ={"KEED_ENV": str(env_file), **(environ or {})}, home=tmp_path)  # run 会截断 home 下的日志
+                    environ={"KEED_ENV": str(env_file), **(environ or {})}, home=tmp_path,  # run 会截断 home 下的日志
+                    sleep=(clock or FakeClock()).sleep)
         return code, rec
 
     _run.state = state
@@ -449,12 +460,20 @@ def test_article_url_is_shown_without_tracking_parameters(run, capsys, raw, show
     assert f"  {shown}" in capsys.readouterr().out.splitlines()
 
 
-def test_drops_the_same_tracking_parameters_as_the_crawler_id_normalization(run, capsys):
-    from crawler.util import _DROP_PARAMS
+def test_drops_exactly_the_same_tracking_parameters_as_the_crawler_id_normalization(run, capsys):
+    """双向一致：两边任何一边多了或少了一个参数，都会有一个参数在另一边没被去掉。"""
+    from crawler.util import _DROP_PARAMS, normalize_url
+    from pusher.digest import _TRACKING_PARAMS
 
-    raw = "https://ex.com/p?keep=1&" + "&".join(f"{k}=v" for k in sorted(_DROP_PARAMS)) + "&UTM_Source=x"
+    params = sorted(_DROP_PARAMS | _TRACKING_PARAMS)
+    raw = "https://ex.com/p?keep=1&" + "&".join(f"{k}=v" for k in params) + "&UTM_Source=x"
+    # 推送端：显示的原文地址去掉了全部参数
     preview_day(run, [item(1, "vuln", url=raw)])
     assert "  https://ex.com/p?keep=1" in capsys.readouterr().out.splitlines()
+    # 抓取端：算 ID 时同样去掉了全部参数
+    assert normalize_url(raw) == normalize_url("https://ex.com/p?keep=1")
+    for k in params:
+        assert normalize_url(f"https://ex.com/p?{k}=v") == "https://ex.com/p", k
 
 
 def test_titles_are_not_html_escaped_and_long_titles_are_clipped(run, capsys):

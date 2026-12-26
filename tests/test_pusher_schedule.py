@@ -9,7 +9,8 @@ from datetime import datetime
 
 import pytest
 
-from test_pusher import BJ, SITE, FakeSite, Recorder, day_obj, fixture_json, item, run  # noqa: F401  run 是 fixture
+from test_pusher import (BJ, OK_REPLY, SITE, FakeClock, FakeSite, Recorder, big_day, day_obj,  # noqa: F401
+                         fixture_json, item, run)  # run 是 fixture
 
 
 def at(y, m, d, hh=9, mm=30) -> datetime:
@@ -207,3 +208,113 @@ def test_corrupted_state_file_fails_loudly_without_sending(run, capsys):
     code, rec = run(["run"], now=at(2026, 12, 28, 9, 15))
     assert code != 0 and rec.calls == []
     assert str(run.state) in capsys.readouterr().err
+
+
+# ---- 限速：连续发多条时每两条之间至少隔 1 秒（SeaTalk 每分钟最多 60 条） ----
+
+class ClockedRecorder(Recorder):
+    """记录每次发送时假时钟的读数。"""
+
+    def __init__(self, clock: FakeClock, replies=None):
+        super().__init__()
+        self.clock = clock
+        self.times: list[float] = []
+        self.replies = list(replies or [])
+
+    def __call__(self, webhook, payload):
+        self.times.append(self.clock.t)
+        super().__call__(webhook, payload)
+        return self.replies.pop(0) if self.replies else OK_REPLY
+
+
+def gaps(times: list[float]) -> list[float]:
+    return [b - a for a, b in zip(times, times[1:])]
+
+
+def test_reminder_and_digest_messages_are_sent_at_least_one_second_apart(run):
+    run.state.write_text('{"last_pushed": "2026-12-25"}', encoding="utf-8")
+    clock = FakeClock()
+    rec = ClockedRecorder(clock)
+    code, _ = run(["run"], now=at(2026, 12, 28, 12, 0), site=site_without("2026-12-28"), send=rec, clock=clock)
+    assert code == 0
+    assert len(rec.times) >= 2               # 提醒 + 摘要
+    assert all(g >= 1 for g in gaps(rec.times))
+    assert rec.times[0] == 0                 # 第一条不用等
+
+
+def test_multi_message_digest_is_throttled(run):
+    date = "2026-12-29"
+    site = FakeSite({f"{SITE}/feed/{date}.json": day_obj(date, big_day(10, 30))})
+    clock = FakeClock()
+    rec = ClockedRecorder(clock)
+    code, _ = run(["resend", date], site=site, send=rec, clock=clock)
+    assert code == 0 and len(rec.times) >= 2
+    assert all(g >= 1 for g in gaps(rec.times))
+
+
+# ---- 多条消息中途失败：同一份摘要从失败的那一条接着发，摘要变了就整份重发 ----
+
+FAIL_REPLY = (200, '{"code":1,"msg":"invalid webhook url","rid":"31ad452d6302c16c"}')
+
+
+def big_site(dates=("2026-12-28",)) -> FakeSite:
+    """把这些日期换成文章很多的列表（摘要会分成多条消息），索引里登记上。"""
+    idx = fixture_json("index.json")
+    routes = {}
+    for k, d in enumerate(dates):
+        items = [dict(it, id=f"{k:02d}{it['id'][2:]}") for it in big_day(10, 40)]
+        routes[f"{SITE}/feed/{d}.json"] = day_obj(d, items)
+        if d not in {x["date"] for x in idx["days"]}:
+            idx["days"].append({"date": d, "count": len(items)})
+    idx["days"].sort(key=lambda x: x["date"], reverse=True)
+    routes[f"{SITE}/index.json"] = idx
+    return FakeSite(routes)
+
+
+def reference_digest(run, site, now) -> list[str]:
+    """同样的状态下全部发送成功时会发出的整份摘要（跑完把状态改回去）。"""
+    saved = run.state.read_text(encoding="utf-8")
+    code, rec = run(["run"], now=now, site=site)
+    assert code == 0
+    run.state.write_text(saved, encoding="utf-8")
+    return sent_texts(rec)
+
+
+def test_partial_failure_resumes_from_the_failed_message_without_resending(run):
+    run.state.write_text('{"last_pushed": "2026-12-25"}', encoding="utf-8")
+    site = big_site()
+    full = reference_digest(run, site, at(2026, 12, 28, 9, 15))
+    assert len(full) >= 3
+
+    code, rec = run(["run"], now=at(2026, 12, 28, 9, 15), site=site,
+                    send=ClockedRecorder(FakeClock(), replies=[OK_REPLY, OK_REPLY, FAIL_REPLY]))
+    assert code != 0
+    assert sent_texts(rec)[:2] == full[:2]
+    assert json.loads(run.state.read_text(encoding="utf-8"))["last_pushed"] == "2026-12-25"
+
+    code, rec = run(["run"], now=at(2026, 12, 28, 9, 30), site=site)
+    assert code == 0
+    assert sent_texts(rec) == full[2:]              # 只发剩下的，前两条不重发
+    state = json.loads(run.state.read_text(encoding="utf-8"))
+    assert state["last_pushed"] == "2026-12-28"
+    assert "partial" not in state                  # 发完整份后清掉进度
+
+    code, rec = run(["run"], now=at(2026, 12, 28, 9, 45), site=site)  # 发完了，不再发
+    assert code == 0 and rec.calls == []
+
+
+def test_partial_failure_then_digest_changes_resends_the_whole_new_digest(run):
+    run.state.write_text('{"last_pushed": "2026-12-25"}', encoding="utf-8")
+    code, rec = run(["run"], now=at(2026, 12, 28, 9, 15), site=big_site(),
+                    send=ClockedRecorder(FakeClock(), replies=[OK_REPLY, FAIL_REPLY]))
+    assert code != 0 and len(rec.calls) == 2
+
+    # 周一一直没补上，周二又多了一天数据：摘要换成 12-26 ~ 12-29，整份从头发
+    site = big_site(("2026-12-28", "2026-12-29"))
+    full = reference_digest(run, site, at(2026, 12, 29, 9, 15))
+    code, rec = run(["run"], now=at(2026, 12, 29, 9, 15), site=site)
+    assert code == 0
+    texts = sent_texts(rec)
+    assert texts == full
+    assert "keed 安全资讯 · 2026-12-26 ~ 2026-12-29" in texts[0]
+    assert json.loads(run.state.read_text(encoding="utf-8"))["last_pushed"] == "2026-12-29"

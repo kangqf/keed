@@ -8,7 +8,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <unistd.h>
+#include <unistd.h> /* keed: fsync（write_file_atomic） */
 #include <time.h>
 
 void *xmalloc(size_t n) {
@@ -317,6 +317,7 @@ int write_file(const char *path, const char *data, size_t len) {
     return (wrote == len && rc == 0) ? 0 : -1;
 }
 
+/* keed: 原子写入，精读缓存用 */
 int write_file_atomic(const char *path, const char *data, size_t len) {
     if (!path || !*path) return -1;
     size_t n = strlen(path) + 5;

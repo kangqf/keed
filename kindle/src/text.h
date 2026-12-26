@@ -44,7 +44,7 @@ int text_parse_toutiao_micro(const Item *item, Doc *doc, char **err);
 int text_parse_toutiao_topic(const char *header, size_t hlen, const char *feed, size_t flen,
                              const Item *item, Doc *doc, char **err);
 
-/* keed 精读全文 JSON：paras 直接映射为段落（不经过 HTML 清洗，开头空格原样保留）；
+/* keed: 精读全文 JSON：paras 直接映射为段落（不经过 HTML 清洗，开头空格原样保留）；
  * 标题/来源/时间缺失时退回列表条目。没有可用段落返回 -1 并填 *err */
 int text_parse_keed_article(const char *json, size_t len, const Item *item, Doc *doc, char **err);
 

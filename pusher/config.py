@@ -8,8 +8,9 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from .formats import FORMATS
+
 DEFAULT_ENV = "~/.config/keed/keed.env"
-FORMATS = ("markdown", "text")
 
 
 class ConfigError(Exception):

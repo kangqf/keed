@@ -21,7 +21,7 @@
 ## 分支
 
 - `main`：代码
-- `data`：机器人维护的数据分支。`docs/` 由 GitHub Pages 发布（`index.json`、`feed/<日期>.json`、`day/<日期>.html`、`health.json`，以及推送消息里 📖 短链接 `m.html#<id>` 的跳转页 `m.html`），`state/seen.tsv` 是去重记录
+- `data`：机器人维护的数据分支。`docs/` 由 GitHub Pages 发布（`index.json`、`feed/<日期>.json`、`day/<日期>.html`、`health.json` 和 `health.html`，以及推送消息里 📖 短链接 `m.html#<id>` 的跳转页 `m.html`），`state/seen.tsv` 是去重记录
 
 ## 需要在 GitHub 上手动开启的设置
 
@@ -30,24 +30,18 @@
 
 ## 每日抓取的数据
 
-- `docs/health.json`：本次运行抓取失败的源和原因（HTTP 状态码、超时、`返回的是 HTML 页面` 表示源已失效或被 WAF 拦截等），定期据此清理 `exclude_feeds`
+- `docs/health.json`、`docs/health.html`（首页「抓取健康」链接）：本次运行成功和失败的源数，以及抓取失败的源和原因（HTTP 状态码、超时、`返回的是 HTML 页面` 表示源已失效或被 WAF 拦截等），定期据此清理 `exclude_feeds`
 - 降噪规则（排除分组/源/关键词、单源每天 10 篇上限）、分组映射、关键词分类规则、highlight 词都在 `config/keed.yml`
 
 ## 本机推送部署
 
 推送端 `pusher/` 只用 Python 标准库（3.10+），在 Mac 上由 launchd 每 15 分钟运行一次 `python3 -m pusher run`（加载时也先运行一次），自己判断该不该发：周末和 9 点前不发，合并上次推送之后的日期，12 点后今天还没数据就提醒一次。
 
-**1. 写 env 文件** `~/.config/keed/keed.env`（webhook 只放这里，不进仓库、不进 plist）：
+**1. 写 env 文件** `~/.config/keed/keed.env`（webhook 只放这里，不进仓库、不进 plist）。模板只有一份，由 install 输出：在仓库根目录先执行一次 `python3 -m pusher install`，env 文件不存在或没有配置 webhook 时它不会安装，而是把模板打印到 stderr（模板定义在 `pusher/launchd.py` 的 `ENV_TEMPLATE`）。照着模板写好文件、把 `<token>` 换成真实值，然后：
 
 ```sh
-mkdir -p ~/.config/keed
-cat > ~/.config/keed/keed.env <<'ENV'
-KEED_SEATALK_WEBHOOK=https://openapi.seatalk.io/webhook/group/<token>
-KEED_SITE=https://kangqingfei.cn/keed
-KEED_REPO=kangqf/keed
-KEED_FORMAT=markdown
-KEED_PER_CAT=5
-ENV
+python3 -m pusher install 2>&1 | less   # 看模板
+mkdir -p ~/.config/keed                # 按模板写好 ~/.config/keed/keed.env
 chmod 600 ~/.config/keed/keed.env
 ```
 
@@ -70,12 +64,12 @@ python3 -m pusher status      # plist 是否存在、launchctl print 的关键�
 python3 -m pusher uninstall   # 卸载并删除 plist；env 文件、状态文件、日志保留
 ```
 
-install 会先检查 env 文件和 webhook，缺了就打印上面的模板并退出，不加载任务。重复 install 会先 `launchctl bootout` 旧任务再重新加载，不会产生重复任务。
+install 会先检查 env 文件和 webhook，缺了就打印 env 模板并退出，不加载任务。重复 install 会先 `launchctl bootout` 旧任务再重新加载，不会产生重复任务。
 
 **3. 文件位置**
 
 - 日志：`~/Library/Logs/keed/pusher.log`（stdout 和 stderr 都在这里，每次运行先打一行 `[时间] run`；每次 run 开始时超过 1MB 就截断到最后 200KB）
-- 状态文件：`~/.config/keed/state.json`，`{"last_pushed": "YYYY-MM-DD", "last_reminded": "YYYY-MM-DD"}`，只有 `run` 会写；删掉它等于第一次运行（只推当天）
+- 状态文件：`~/.config/keed/state.json`，`{"last_pushed": "YYYY-MM-DD", "last_reminded": "YYYY-MM-DD"}`，只有 `run` 会写；删掉它等于第一次运行（只推当天）。一份摘要分多条发送、中途失败时，还会多一项 `"partial": {"key": <日期范围的哈希>, "sent": <已发条数>}`：下次运行日期范围没变就从失败的那一条接着发，变了就整份重发；发完后删除。连续发送时每两条之间至少隔 1 秒
 - launchd 配置：`~/Library/LaunchAgents/io.github.kangqf.keed.pusher.plist`
 
 **4. 手动操作**（都不读写状态文件）

@@ -9,10 +9,21 @@ from pathlib import Path
 from .classify import Classifier
 from .enrich import enrich
 from .fetch import FeedResult, Getter, fetch_all, http_get
-from .site import load_json, prune, write_day, write_day_html, write_index
+from .site import load_json, prune, write_day, write_day_html, write_health, write_index
 from .sources import load_feeds
 from .state import Seen
 from .util import clip, fmt_time, make_id, norm_title, now_local, tz
+
+
+FUTURE_TOLERANCE = 86400  # 发布时间最多比"现在"晚 1 天，按时区写错处理
+
+
+def effective_ts(ts: int | None, now_ts: int) -> int | None:
+    """发布时间比现在晚 1 天以内（多半是时区写错）改成现在；晚超过 1 天（如 URL 年份 3017 的文章）
+    明显是错的，按缺日期处理（None：不受窗口过滤，排序排在最后，time 为空）。"""
+    if ts and ts > now_ts:
+        return now_ts if ts - now_ts <= FUTURE_TOLERANCE else None
+    return ts
 
 
 def build_items(results: list[FeedResult], cfg: dict, seen: Seen, now_ts: int, today: str,
@@ -31,14 +42,12 @@ def build_items(results: list[FeedResult], cfg: dict, seen: Seen, now_ts: int, t
     for res in sorted(results, key=lambda r: (r.feed.collection, r.feed.url)):
         if not res.ok:
             continue
-        entries = sorted(res.entries, key=lambda e: -(e.ts or 0))
+        # 先修正时间再排序：明显错误的未来时间按缺日期处理，排在最后，不占单源名额里的新文章
+        entries = sorted(((e, effective_ts(e.ts, now_ts)) for e in res.entries), key=lambda p: -(p[1] or 0))
         taken = taken_today.get(res.feed.url, 0)  # 单源上限按天计算：当天已收录的也算
-        for e in entries:
+        for e, ts in entries:
             if taken >= per_feed:
                 break
-            ts = e.ts
-            if ts and ts > now_ts:  # 发布时间在未来（时区写错等）按当前时间处理
-                ts = now_ts
             if ts and ts < now_ts - window:
                 continue
             iid = make_id(e.link)
@@ -111,7 +120,7 @@ def run_daily(data_dir: Path, cfg: dict, getter: Getter = http_get, now=None) ->
         "failed": sorted(({"url": r.feed.url, "title": r.feed.title, "error": r.error} for r in failed),
                          key=lambda x: x["url"]),
     }
-    (docs / "health.json").write_text(json.dumps(health, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_health(docs, health)
     by_cat: dict[str, int] = {}
     for it in items:
         by_cat[it["category"]] = by_cat.get(it["category"], 0) + 1

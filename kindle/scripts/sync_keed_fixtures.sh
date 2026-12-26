@@ -1,4 +1,5 @@
 #!/bin/sh
+# keed: 本脚本整个是 keed 新增。
 # 把仓库根目录的跨端样本 tests/fixtures/reading/ 同步到 kindle/tests/fixtures/keed/，
 # 供 test_core 与 preview 的假网络回放使用（样本由票 06 的抓取端测试生成，三端共用）。
 #

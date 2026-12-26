@@ -25,7 +25,7 @@ import requests
 
 from .fetch import Getter, http_get, http_get_page, parse_feed
 from .paras import html_to_paras
-from .site import SCHEMA_VERSION, _dump, _page, load_json
+from .site import SCHEMA_VERSION, dump_json, html_page, load_json
 from .util import clip, html_to_text, make_id, normalize_url, now_local, tz
 
 READ_PREFIX = "read:"
@@ -215,7 +215,7 @@ def rebuild_reading(data_dir: Path, cfg: dict, gh=None, now=None) -> dict:
             "issue": int(iss["number"]), "marked": _fmt_iso(iss.get("created_at", ""), off),
         })
     obj = {"v": SCHEMA_VERSION, "updated": now.strftime("%Y-%m-%d %H:%M"), "items": items}
-    _dump(docs / "reading.json", obj)
+    dump_json(docs / "reading.json", obj)
     _write_reading_html(docs, obj, cfg)
     print(f"[+] reading.json：{len(items)} 篇待读")
     return obj
@@ -290,7 +290,7 @@ def _mark(data_dir: Path, cfg: dict, iss: dict, gh, getter: Getter, page_getter:
     art = {"v": SCHEMA_VERSION, "id": aid, **{k: meta[k] for k in ("title", "source", "time", "url", "abstract")},
            "paras": paras}
     art_path.parent.mkdir(parents=True, exist_ok=True)
-    _dump(art_path, art)
+    dump_json(art_path, art)
     _complete_title(gh, iss, aid, art["title"])
     # 评论里不放文章标题等外部文本，避免 feed 里的 @提及 之类被 GitHub 解析
     gh.comment(number, f"✅ 已抓取全文（来源：{how}，{len(paras)} 段）。\n\n"
@@ -448,4 +448,4 @@ def _write_reading_html(docs: Path, obj: dict, cfg: dict) -> None:
                 f'<details><summary class="sub">阅读全文</summary>{_paras_html(art.get("paras", []))}</details></li>'
             )
         parts.append("</ul>")
-    (docs / "reading.html").write_text(_page("keed · 精读", "".join(parts)), encoding="utf-8")
+    (docs / "reading.html").write_text(html_page("keed · 精读", "".join(parts)), encoding="utf-8")

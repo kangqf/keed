@@ -136,6 +136,37 @@ def test_bad_or_undated_entries_only_affect_themselves(env):
     assert items["From the future"]["time"] == "12-28 07:30"
 
 
+def test_far_future_dates_are_treated_as_undated_and_do_not_jump_the_queue(env):
+    """线上真实情况：一些博客的发布时间写成 3017 年。这种明显错误的时间按缺日期处理，
+    既不能排在同组最前，也不能挤掉单源名额里的新文章。"""
+    cfg, data, set_feeds = env
+    set_feeds([("", "Agg", "https://agg.example.com/feed"), ("", "Blog", "https://blog.example.com/feed")])
+    agg = [post("Agg from 3017", "https://agg.example.com/3017", bj(3017, 1, 5, 10))] + [
+        post(f"Agg {i:02d}", f"https://agg.example.com/{i}", bj(2026, 12, 28, 6, i)) for i in range(10)]
+    blog = [post("Blog from 3017", "https://blog.example.com/3017", bj(3017, 1, 5, 10)),
+            post("Blog fresh", "https://blog.example.com/fresh", bj(2026, 12, 28, 5)),
+            post("Blog slightly ahead", "https://blog.example.com/ahead", bj(2026, 12, 29, 6, 30)),  # 23 小时后
+            post("Blog two days ahead", "https://blog.example.com/2d", bj(2026, 12, 30, 7, 30))]
+    run_daily(data, cfg, getter=FakeHTTP({"https://agg.example.com/feed": rss("Agg", agg),
+                                          "https://blog.example.com/feed": rss("Blog", blog)}),
+              now=bj(2026, 12, 28, 7, 30))
+
+    items = day_items(data, "2026-12-28")
+    by_title = {it["title"]: it for it in items}
+    # 单源名额：10 篇新文章全部保留，3017 年的那篇被挤掉
+    assert sorted(t for t in by_title if t.startswith("Agg")) == [f"Agg {i:02d}" for i in range(10)]
+    # 超前超过 1 天：按缺日期收录（不受窗口过滤），time 为空
+    for t in ("Blog from 3017", "Blog two days ahead"):
+        assert by_title[t]["ts"] is None and by_title[t]["time"] == "", t
+    # 只超前 1 天以内（多半是时区写错）：改成当前时间
+    assert by_title["Blog slightly ahead"]["ts"] == int(bj(2026, 12, 28, 7, 30).timestamp())
+    # 同一分类里排在有日期的文章后面
+    cat = by_title["Blog from 3017"]["category"]
+    same = [it["title"] for it in items if it["category"] == cat]
+    assert same[0] != "Blog from 3017"
+    assert same.index("Blog fresh") < same.index("Blog from 3017")
+
+
 def test_undated_article_is_taken_once_then_remembered(env):
     cfg, data, set_feeds = env
     set_feeds([("", "A", "https://a.example.com/feed")])

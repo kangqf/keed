@@ -5,11 +5,11 @@ import json
 import urllib.error
 import urllib.request
 
-FORMATS = {"markdown": 1, "text": 2}
+from .formats import FORMATS
 
 
 def payload(content: str, fmt: str) -> dict:
-    return {"tag": "text", "text": {"content": content, "format": FORMATS[fmt]}}
+    return {"tag": "text", "text": {"content": content, "format": FORMATS[fmt].seatalk}}
 
 
 def http_send(webhook: str, body: dict, timeout: float = 15) -> tuple[int, str]:
