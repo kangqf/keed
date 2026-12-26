@@ -1,5 +1,31 @@
 # 新闻 · Kindle 原生新闻阅读器
 
+<!-- keed:begin（keed 仓库自己加的段落；subtree pull 冲突时保留这一段，其余以上游为准） -->
+> **keed 说明**：本目录是用 `git subtree --squash` 引入的上游
+> [koukanana/kindle-news-reader](https://github.com/koukanana/kindle-news-reader)（引入时为 v1.1.12，main 分支），
+> 上游的 `LICENSE`（MIT）与 `THIRD_PARTY_NOTICES.md`（含 FBInk，GPL-3.0）原样保留。
+>
+> - **合入上游更新**（在 keed 仓库根目录、工作区干净时执行）：
+>   ```sh
+>   git subtree pull --prefix kindle https://github.com/koukanana/kindle-news-reader main --squash \
+>     -m "chore(kindle): 合入上游 kindle-news-reader <版本>"
+>   ```
+>   有冲突就按普通 merge 解决（keed 自己的改动以 `keed:` 注释或本段落标出），然后在 `kindle/` 下跑
+>   `make test && make test-san` 确认通过。只想看上游改了什么：`git fetch https://github.com/koukanana/kindle-news-reader main`
+>   后 `git diff <上次 squash 的上游 commit> FETCH_HEAD`（上次的 commit 号见 `git log --grep "git-subtree-dir: kindle"`）。
+>   **不要**用 `git subtree push` 往上游推。
+> - **keed 相对上游的改动**：`src/font.c` 的 `font_bold_sibling` 越界读修复（`make test-san` 在上游 v1.1.12 上会报
+>   heap-buffer-overflow）；本段落；`PW3-BASELINE.md`。
+> - **发布**：推送 `kindle-v*` tag（如 `kindle-v1.1.12-keed1`）后，`.github/workflows/kindle-release.yml` 在 ubuntu 上
+>   用 zig 0.17.1 跑 `make test-san` / `make test` / `make preview` / `make kindle`（arm-linux-musleabi 软浮点，PW3）/
+>   `make package`，把 `newsreader-kindle-<版本>.zip` 发布到 Release。tag 里带 `-` 的会标成 pre-release。
+> - **工作流约定**：`kindle/` 下的改动不能触发其他工作流。kindle 发布只由 tag 触发；其他任何带 `push`/`pull_request`
+>   触发的工作流都必须写 `paths-ignore: ['kindle/**']`（每日抓取等只用 `schedule`/`workflow_dispatch`/`issues`
+>   触发的工作流本来就不受代码改动影响）。
+> - **PW3 基线测试**：见 [PW3-BASELINE.md](PW3-BASELINE.md)（越狱 → KUAL → 屏蔽 OTA → 安装原版 → 测试 → 回传日志）。
+<!-- keed:end -->
+
+
 **简体中文** · [English](README.en.md) · [日本語](README.ja.md)
 
 > kindle-news-reader v1.1.12 —— 越狱 Kindle 上的纯 C 新闻客户端。不跑 KOReader、不跑 Android、不用 WebView，直接运行在 Kindle 的 Linux 用户态：自己写帧缓冲、自己排字分页、自己读触摸和按键，内置 HTTPS 与离线存储。
