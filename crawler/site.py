@@ -147,9 +147,32 @@ def _write_index_html(docs: Path, idx: dict) -> None:
         for d in idx["days"]
     )
     body = (f"<h1>keed 安全资讯</h1><div class=\"sub\">更新于 {html.escape(idx['updated'])} · "
-            f'<a href="reading.html">精读列表</a> · <a href="https://github.com/{idx["repo"]}">GitHub</a></div>'
+            f'<a href="reading.html">精读列表</a> · <a href="health.html">抓取健康</a> · '
+            f'<a href="https://github.com/{idx["repo"]}">GitHub</a></div>'
             f"<ul>{rows}</ul>")
     (docs / "index.html").write_text(_page("keed 安全资讯", body), encoding="utf-8")
+
+
+def write_health(docs: Path, health: dict) -> None:
+    """docs/health.json + docs/health.html：本次运行的成功/失败源数和失败源列表（URL、标题、错误）。"""
+    docs.mkdir(parents=True, exist_ok=True)
+    (docs / "health.json").write_text(json.dumps(health, ensure_ascii=False, indent=1), encoding="utf-8")
+    failed = health["failed"]
+    rows = "".join(
+        f'<li><a href="{html.escape(f["url"])}" target="_blank" rel="noopener">{html.escape(f["url"])}</a>'
+        f'<div class="m">{html.escape(f.get("title") or "")}</div>'
+        f'<div class="m">{html.escape(f.get("error") or "")}</div></li>'
+        for f in failed
+    )
+    body = (
+        '<nav class="sub"><a href="index.html">← 全部日期</a></nav>'
+        "<h1>keed · 抓取健康</h1>"
+        f'<div class="sub">更新于 {html.escape(health["updated"])} · 共 {health["feeds"]} 个源 · '
+        f'成功 {health["ok"]} · 失败 {len(failed)}</div>'
+        f"<h2>失败的源 <span class=\"sub\">({len(failed)})</span></h2>"
+        + (f"<ul>{rows}</ul>" if failed else '<p class="sub">没有失败的源。</p>')
+    )
+    (docs / "health.html").write_text(_page("keed · 抓取健康", body), encoding="utf-8")
 
 
 def write_mark_page(docs: Path, repo: str) -> None:

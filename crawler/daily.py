@@ -9,7 +9,7 @@ from pathlib import Path
 from .classify import Classifier
 from .enrich import enrich
 from .fetch import FeedResult, Getter, fetch_all, http_get
-from .site import load_json, prune, write_day, write_day_html, write_index
+from .site import load_json, prune, write_day, write_day_html, write_health, write_index
 from .sources import load_feeds
 from .state import Seen
 from .util import clip, fmt_time, make_id, norm_title, now_local, tz
@@ -120,7 +120,7 @@ def run_daily(data_dir: Path, cfg: dict, getter: Getter = http_get, now=None) ->
         "failed": sorted(({"url": r.feed.url, "title": r.feed.title, "error": r.error} for r in failed),
                          key=lambda x: x["url"]),
     }
-    (docs / "health.json").write_text(json.dumps(health, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_health(docs, health)
     by_cat: dict[str, int] = {}
     for it in items:
         by_cat[it["category"]] = by_cat.get(it["category"], 0) + 1

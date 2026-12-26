@@ -1,6 +1,8 @@
 """票 02：健康报告与数据保留（通过 run_daily 验证）。"""
 from __future__ import annotations
 
+import re
+
 from crawler.daily import run_daily
 
 from conftest import FakeHTTP, bj, read_json, rss
@@ -55,3 +57,25 @@ def test_lists_older_than_30_days_and_seen_older_than_90_days_are_pruned(env):
     assert [d["date"] for d in read_json(docs / "index.json")["days"]] == ["2026-12-28", "2026-12-01", "2026-11-28"]
     seen = (data / "state" / "seen.tsv").read_text(encoding="utf-8").splitlines()
     assert seen == ["bbbbbbbbbbbb\t2026-09-29", "cccccccccccc\t2026-12-01"]
+
+
+def test_health_page_shows_counts_and_failed_feeds_and_is_linked_from_index(env):
+    cfg, data, set_feeds = env
+    set_feeds([("", "Ok", OK), ("", "Dead <&> feed", DEAD), ("", "Moved", HOMEPAGE)])
+    http = FakeHTTP({
+        OK: rss("Ok", [{"title": "Hi", "link": "https://ok.example.com/1", "pub": bj(2026, 12, 28, 6)}]),
+        HOMEPAGE: b"<!DOCTYPE html><html><head><title>Moved</title></head><body><p>Welcome</p></body></html>",
+    })
+
+    run_daily(data, cfg, getter=http, now=bj(2026, 12, 28, 7, 30))
+
+    page = (data / "docs" / "health.html").read_text(encoding="utf-8")
+    text = re.sub(r"<[^>]+>", " ", page)
+    assert "2026-12-28 07:30" in text
+    assert re.search(r"成功\s*1\b", text) and re.search(r"失败\s*2\b", text)
+    assert DEAD in page and HOMEPAGE in page
+    assert "Dead &lt;&amp;&gt; feed" in page            # 标题转义
+    assert "404" in text and "HTML" in text            # 失败原因
+    assert page.index(DEAD) < page.index(HOMEPAGE)     # 按 URL 排序，和 health.json 一致
+    index = (data / "docs" / "index.html").read_text(encoding="utf-8")
+    assert 'href="health.html"' in index

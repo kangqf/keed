@@ -21,7 +21,7 @@
 ## 分支
 
 - `main`：代码
-- `data`：机器人维护的数据分支。`docs/` 由 GitHub Pages 发布（`index.json`、`feed/<日期>.json`、`day/<日期>.html`、`health.json`，以及推送消息里 📖 短链接 `m.html#<id>` 的跳转页 `m.html`），`state/seen.tsv` 是去重记录
+- `data`：机器人维护的数据分支。`docs/` 由 GitHub Pages 发布（`index.json`、`feed/<日期>.json`、`day/<日期>.html`、`health.json` 和 `health.html`，以及推送消息里 📖 短链接 `m.html#<id>` 的跳转页 `m.html`），`state/seen.tsv` 是去重记录
 
 ## 需要在 GitHub 上手动开启的设置
 
@@ -30,7 +30,7 @@
 
 ## 每日抓取的数据
 
-- `docs/health.json`：本次运行抓取失败的源和原因（HTTP 状态码、超时、`返回的是 HTML 页面` 表示源已失效或被 WAF 拦截等），定期据此清理 `exclude_feeds`
+- `docs/health.json`、`docs/health.html`（首页「抓取健康」链接）：本次运行成功和失败的源数，以及抓取失败的源和原因（HTTP 状态码、超时、`返回的是 HTML 页面` 表示源已失效或被 WAF 拦截等），定期据此清理 `exclude_feeds`
 - 降噪规则（排除分组/源/关键词、单源每天 10 篇上限）、分组映射、关键词分类规则、highlight 词都在 `config/keed.yml`
 
 ## 本机推送部署
