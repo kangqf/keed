@@ -1,30 +1,37 @@
 """精读处理：issue → 全文 JSON（docs/a/<id>.json）→ 待读列表（docs/reading.json / reading.html）。
 
 入口：
-    handle_issue(data_dir, cfg, number, gh=..., getter=...)   # issues 事件（opened / closed / reopened）
+    handle_issue(data_dir, cfg, number, gh=..., getter=..., page_getter=..., repo=...)
+        # issues 事件（opened / closed / reopened）或手动重试；repo 不为空时推送 data 分支（publish）
     rebuild_reading(data_dir, cfg, gh=...)                    # 只重建待读列表（workflow_dispatch）
 
 只处理 owner 创建、标题以 `read:` 开头的 issue（工作流 if 条件里也检查一次）。
-全文来源（票 06）：文章所在 feed 自带的 content:encoded（纯文本超过 500 字才用）；
-没有时用摘要兜底并在评论里说明。原网页回退、补地址重试属于票 07。
+全文来源：文章所在 feed 自带的 content:encoded（纯文本超过 500 字才用）→ issue 正文里补的地址 →
+文章原网页（trafilatura 提取；微信域名跳过）→ 都失败时在 issue 下回复原因和补地址重试的方法，issue 保持打开。
 """
 from __future__ import annotations
 
 import html
 import os
+import random
 import re
+import subprocess
+import time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 
-from .fetch import Getter, http_get, parse_feed
+from .fetch import Getter, http_get, http_get_page, parse_feed
 from .paras import html_to_paras
 from .site import SCHEMA_VERSION, _dump, _page, load_json
 from .util import clip, html_to_text, make_id, normalize_url, now_local, tz
 
 READ_PREFIX = "read:"
-FULLTEXT_MIN_CHARS = 500
+FULLTEXT_MIN_CHARS = 500   # feed 自带正文的纯文本超过这个长度才算全文
+PAGE_MIN_CHARS = 200       # 原网页提取出的正文少于这个长度视为失败（挑战页、登录页等）
+WECHAT_HOSTS = ("mp.weixin.qq.com", "weixin.qq.com")
 _ID_RE = re.compile(r"^read:\s*([0-9a-f]{12})(?![0-9a-f])")
 
 
@@ -98,7 +105,9 @@ def parse_issue_id(title: str) -> str | None:
     return m.group(1) if m else None
 
 
-def handle_issue(data_dir: Path, cfg: dict, number: int, gh=None, getter: Getter = http_get, now=None) -> int:
+def handle_issue(data_dir: Path, cfg: dict, number: int, gh=None, getter: Getter = http_get,
+                 page_getter: Getter = http_get_page, now=None, repo=None) -> int:
+    """处理一个 issue 事件。repo（GitRepo 或同接口的对象）不为空时，处理完把 data 分支推送上去（见 publish）。"""
     data_dir = Path(data_dir)
     gh = gh or GitHubClient.from_env(cfg["repo"])
     now = now or now_local(cfg["timezone_offset"])
@@ -107,9 +116,80 @@ def handle_issue(data_dir: Path, cfg: dict, number: int, gh=None, getter: Getter
         print(f"[i] #{number} 不是 owner 创建的 read: issue，忽略")
         return 0
     if iss.get("state") == "open":
-        _mark(data_dir, cfg, iss, gh, getter)
+        _mark(data_dir, cfg, iss, gh, getter, page_getter)
     rebuild_reading(data_dir, cfg, gh=gh, now=now)
+    if repo is not None:
+        publish(data_dir, cfg, gh, repo, f"data: 精读 #{number}", now=now)
     return 0
+
+
+PUBLISH_ATTEMPTS = 5
+
+
+def publish(data_dir: Path, cfg: dict, gh, repo, message: str, now=None, attempts: int = PUBLISH_ATTEMPTS) -> None:
+    """把本次运行写的文件推送到 data 分支。
+
+    精读运行按 issue 各自一个并发组，可能和别的精读运行、每日抓取同时写 data 分支。每次尝试：
+    拉取并 rebase 到远端最新版本 → 在 rebase 后的内容上，用 GitHub API 的打开 issue 和分支上现有的全文文件
+    重新生成 reading.json / reading.html → 提交 → 推送；远端在这期间又前进了就重来，最多 attempts 次。
+    待读列表永远不取本次运行的局部结果，所以无论运行之间怎样交错，最后一次成功推送的列表都是完整的。
+    """
+    repo.save(message)
+    for attempt in range(1, attempts + 1):
+        repo.sync()
+        rebuild_reading(data_dir, cfg, gh=gh, now=now)
+        repo.save(message)
+        if repo.push():
+            print(f"[+] 已推送 data 分支（第 {attempt} 次尝试）")
+            return
+        print(f"[!] 推送被拒绝（远端有新提交），第 {attempt} 次，稍后重试")
+        if attempt < attempts:
+            repo.wait(attempt)
+    raise RuntimeError(f"推送 data 分支失败：重试 {attempts} 次后远端仍在变化")
+
+
+class GitRepo:
+    """data 分支检出目录的 git 操作（publish 用）。推送凭据来自 actions/checkout 写入的配置。"""
+
+    def __init__(self, path: Path, remote: str = "origin", branch: str = "data"):
+        self.path, self.remote, self.branch = Path(path), remote, branch
+        self._msg = "data: 更新"
+
+    def _git(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+        r = subprocess.run(["git", *args], cwd=self.path, capture_output=True, text=True)
+        if check and r.returncode != 0:
+            raise RuntimeError(f"git {' '.join(args)} 失败：{r.stderr.strip()[:500]}")
+        return r
+
+    def save(self, message: str) -> None:
+        self._msg = message
+        self._git("add", "-A")
+        if self._git("diff", "--cached", "--quiet", check=False).returncode != 0:
+            self._git("commit", "-q", "-m", message)
+
+    def sync(self) -> None:
+        upstream = f"{self.remote}/{self.branch}"
+        self._git("fetch", "-q", self.remote, f"+refs/heads/{self.branch}:refs/remotes/{upstream}")
+        base = self._git("merge-base", "HEAD", upstream).stdout.strip()
+        if int(self._git("rev-list", "--count", f"{base}..HEAD").stdout.strip() or 0) > 1:
+            # 之前的尝试留下了多个本地提交：压成一个再 rebase
+            self._git("reset", "-q", "--soft", base)
+            self._git("commit", "-q", "-m", self._msg)
+        # -X theirs：rebase 里 theirs 指正在重放的本地提交。只可能在 reading.json / reading.html 上冲突，
+        # 反正马上会在 rebase 后的内容上重新生成，所以取哪一边都无所谓，只要不中断。
+        r = self._git("rebase", "-q", "-X", "theirs", upstream, check=False)
+        if r.returncode != 0:
+            self._git("rebase", "--abort", check=False)
+            raise RuntimeError(f"rebase 失败：{r.stderr.strip()[:500]}")
+
+    def push(self) -> bool:
+        r = self._git("push", "-q", self.remote, f"HEAD:refs/heads/{self.branch}", check=False)
+        if r.returncode != 0:
+            print(f"[!] git push：{r.stderr.strip()[:300]}")
+        return r.returncode == 0
+
+    def wait(self, attempt: int) -> None:
+        time.sleep(attempt * 3 + random.uniform(0, 2))
 
 
 def rebuild_reading(data_dir: Path, cfg: dict, gh=None, now=None) -> dict:
@@ -143,7 +223,7 @@ def rebuild_reading(data_dir: Path, cfg: dict, gh=None, now=None) -> dict:
 
 # ---------------------------------------------------------------- 打开 issue：抓全文
 
-def _mark(data_dir: Path, cfg: dict, iss: dict, gh, getter: Getter) -> None:
+def _mark(data_dir: Path, cfg: dict, iss: dict, gh, getter: Getter, page_getter: Getter) -> None:
     docs = data_dir / "docs"
     number = int(iss["number"])
     site = cfg.get("site_url", "").rstrip("/")
@@ -158,36 +238,125 @@ def _mark(data_dir: Path, cfg: dict, iss: dict, gh, getter: Getter) -> None:
         return
 
     item = find_item(docs, aid)
-    if not item:
-        gh.comment(number, f"⚠️ 在最近 30 天的列表里找不到文章 `{aid}`，没有生成全文。\n\n"
-                           "用 issue 正文里的地址重试的功能待票 07 实现。")
+    body_url = issue_body_url(iss.get("body") or "")
+    tried: list[str] = []
+    paras: list[str] = []
+    how = ""
+    page_meta: dict = {}
+
+    # 1) feed 自带全文（纯文本超过 500 字才算）
+    if item:
+        entry, feed_err = _find_entry(item, cfg, getter)
+        content = entry.content_html if entry else ""
+        if len(html_to_text(content)) > FULLTEXT_MIN_CHARS:
+            paras = html_to_paras(content)
+            how = "feed 自带全文"
+        elif feed_err:
+            tried.append(f"feed：抓取失败（{feed_err}）")
+        elif not entry:
+            tried.append("feed：里面已经没有这篇文章")
+        else:
+            tried.append("feed：只有摘要，没有全文")
+    else:
+        tried.append(f"列表：最近 30 天的列表里找不到文章 {aid}")
+
+    # 2) 原网页：issue 正文里补的地址优先，然后是文章原地址；微信域名跳过
+    if not paras:
+        candidates = []
+        if body_url:
+            candidates.append(("issue 正文里的地址", body_url))
+        if item and item.get("url") and item["url"] != body_url:
+            candidates.append(("原网页", item["url"]))
+        if not candidates:
+            tried.append("原网页：没有可用的地址（issue 正文里也没有）")
+        for label, url in candidates:
+            paras, page_meta, err = _from_page(url, cfg, page_getter)
+            if paras:
+                how = "原网页" if label == "原网页" else f"{label}（`{url.replace('`', '')}`）"
+                break
+            tried.append(f"{label}：{err}")
+
+    if not paras:
+        gh.comment(number, _failure_comment(number, tried))
         return
 
-    entry, feed_err = _find_entry(item, cfg, getter)
-    content = entry.content_html if entry else ""
-    paras = html_to_paras(content) if len(html_to_text(content)) > FULLTEXT_MIN_CHARS else []
-    if paras:
-        how = f"已抓取全文（来源：feed 自带全文，{len(paras)} 段）。"
-    else:
-        summary = (entry.summary if entry else "") or item.get("abstract", "")
-        if not summary:
-            reason = f"抓取 feed 失败：{feed_err}" if feed_err else "feed 里既没有全文也没有摘要"
-            gh.comment(number, f"⚠️ 没有生成全文：{reason}。\n\n原网页抓取和补地址重试待票 07 实现。")
-            return
-        paras = [summary]
-        why = f"抓取 feed 失败（{feed_err}）" if feed_err else "feed 里没有全文"
-        how = f"已抓取全文：{why}，暂用摘要代替。全文待 07 实现（原网页抓取）。"
-
-    art = {
-        "v": SCHEMA_VERSION, "id": aid, "title": item.get("title", ""), "source": item.get("source", ""),
-        "time": item.get("time", ""), "url": item.get("url", ""), "abstract": item.get("abstract", ""),
-        "paras": paras,
-    }
+    if item:
+        meta = {k: item.get(k, "") for k in ("title", "source", "time", "url", "abstract")}
+    else:  # 列表里没有：用 issue 正文里的地址和网页元数据
+        meta = {"title": page_meta.get("title", ""), "source": page_meta.get("source", ""),
+                "time": page_meta.get("time", ""), "url": body_url, "abstract": clip(paras[0], 160)}
+    if meta["title"] and paras[0] == f"■ {meta['title']}":  # 正文开头重复的大标题
+        paras = paras[1:] or paras
+    art = {"v": SCHEMA_VERSION, "id": aid, **{k: meta[k] for k in ("title", "source", "time", "url", "abstract")},
+           "paras": paras}
+    art_path.parent.mkdir(parents=True, exist_ok=True)
     _dump(art_path, art)
     _complete_title(gh, iss, aid, art["title"])
     # 评论里不放文章标题等外部文本，避免 feed 里的 @提及 之类被 GitHub 解析
-    gh.comment(number, f"✅ {how}\n\n- 全文：{site}/a/{aid}.json\n- 待读列表：{site}/reading.html\n\n"
+    gh.comment(number, f"✅ 已抓取全文（来源：{how}，{len(paras)} 段）。\n\n"
+                       f"- 全文：{site}/a/{aid}.json\n- 待读列表：{site}/reading.html\n\n"
                        "关闭这个 issue 即视为读完，文章会从待读列表移除（全文保留）。")
+
+
+_URL_RE = re.compile(r"https?://[^\s<>()\[\]`\"']+")
+
+
+def issue_body_url(body: str) -> str:
+    """issue 正文里的第一个 http(s) 地址（用户补的可读地址）。"""
+    m = _URL_RE.search(body or "")
+    return m.group(0).rstrip(".,;:!?，。；：") if m else ""
+
+
+def is_wechat(url: str) -> bool:
+    host = (urlsplit(url).hostname or "").lower()
+    return host in WECHAT_HOSTS or host.endswith(".weixin.qq.com")
+
+
+def _from_page(url: str, cfg: dict, page_getter: Getter) -> tuple[list[str], dict, str]:
+    """抓原网页并用 trafilatura 提取正文。返回 (段落, 网页元数据, 失败原因)。"""
+    if is_wechat(url):
+        return [], {}, "微信文章不抓原网页（容易触发验证）"
+    try:
+        raw = page_getter(url, cfg)
+    except Exception as e:  # noqa: BLE001
+        return [], {}, clip(f"抓取失败（{type(e).__name__}: {e}）", 200)
+    paras, meta = extract_page(raw, url)
+    if sum(len(p) for p in paras) < PAGE_MIN_CHARS:
+        return [], {}, "网页里没有提取到正文（可能需要登录、被反爬拦截或正文由脚本加载）"
+    return paras, meta, ""
+
+
+def extract_page(raw: bytes, url: str = "") -> tuple[list[str], dict]:
+    """trafilatura 提取正文（保留格式、表格、图片）→ 段落；同时返回标题、站点名、日期。"""
+    import trafilatura
+
+    out = trafilatura.extract(raw, url=url or None, output_format="html", include_formatting=True,
+                              include_tables=True, include_images=True, include_links=False,
+                              include_comments=False)
+    paras = html_to_paras(out or "")
+    meta: dict = {}
+    try:
+        md = trafilatura.extract_metadata(raw, default_url=url or None)
+    except Exception:  # noqa: BLE001
+        md = None
+    if md is not None:
+        meta["title"] = clip((md.title or "").strip(), 300)
+        meta["source"] = (md.sitename or "").strip() or (urlsplit(url).hostname or "")
+        if md.date and re.match(r"\d{4}-\d{2}-\d{2}", md.date):
+            meta["time"] = md.date[5:10]
+    return paras, meta
+
+
+def _failure_comment(number: int, tried: list[str]) -> str:
+    lines = "\n".join(f"- `{t.replace('`', '')}`" for t in tried)
+    return (
+        "⚠️ 没有生成全文，这篇文章暂时不会进入待读列表（issue 保持打开）。\n\n"
+        f"尝试过：\n{lines}\n\n"
+        "**怎样补地址重试**：编辑这个 issue 的正文，贴一个能直接看到正文的地址（`http://` 或 `https://` 开头，"
+        "例如转载页、archive.org 快照；微信文章请找非微信的转载），然后：\n"
+        "1. 关闭再重新打开这个 issue；或者\n"
+        f"2. 到 Actions → reading → Run workflow，在「issue 编号」里填 `{number}` 手动重试。"
+    )
 
 
 def _complete_title(gh, iss: dict, aid: str, title: str) -> None:

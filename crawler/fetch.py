@@ -52,11 +52,15 @@ class _TLS12Adapter(HTTPAdapter):
         return super().init_poolmanager(*args, **kwargs)
 
 
-def _download(session, url: str, f: dict) -> bytes:
+FEED_ACCEPT = "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8"
+PAGE_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+
+
+def _download(session, url: str, f: dict, accept: str = FEED_ACCEPT) -> bytes:
     start = time.monotonic()
     with session.get(
         url,
-        headers={"User-Agent": UA, "Accept": "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8"},
+        headers={"User-Agent": UA, "Accept": accept},
         timeout=(f["connect_timeout"], f["read_timeout"]),
         stream=True,
     ) as r:
@@ -85,6 +89,17 @@ def http_get(url: str, cfg: dict) -> bytes:
         if not looks_like_html(retry):
             return retry
     return data
+
+
+def http_get_page(url: str, cfg: dict) -> bytes:
+    """抓原网页（精读回退用）。被拒绝（HTTP 4xx/5xx）时用 TLS 1.2 再试一次（阿里云 WAF 等按 TLS 指纹拦截）。"""
+    f = cfg["fetch"]
+    try:
+        return _download(requests, url, f, PAGE_ACCEPT)
+    except requests.HTTPError:
+        with requests.Session() as s:
+            s.mount("https://", _TLS12Adapter())
+            return _download(s, url, f, PAGE_ACCEPT)
 
 
 _HTML_RE = re.compile(rb"^\s*(?:<!--.*?-->\s*)*<(?:!doctype\s+html|html[\s>])", re.I | re.S)

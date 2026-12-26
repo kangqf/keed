@@ -8,7 +8,7 @@ on:
 permissions:
   contents: write
 
-# 所有写 data 分支的工作流共用这个并发组，排队执行、不并行
+# 每日抓取之间排队执行、不并行（精读按 issue 各用各的组，和这里文件不重叠，推送前 rebase 即可）
 concurrency:
   group: keed-data
   cancel-in-progress: false
