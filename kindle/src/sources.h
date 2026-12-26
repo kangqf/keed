@@ -99,6 +99,9 @@ const Feed *sources_keed_feed(void);
 /* 待读列表：GET <站点根>/reading.json?_t=…（防缓存）；全文：GET <站点根>/a/<id>.json */
 void sources_build_keed_list_request(HttpRequest *req);
 void sources_build_keed_article_request(const Item *item, HttpRequest *req);
+/* keed: 票 14 图片：GET <站点根>/a/<id>/<N>.png（图片发布后不会再变，不带防缓存参数）；
+ * id 不合法或 N<1 时 req->url 为空并返回 -1 */
+int sources_build_keed_image_request(const char *id, int n, HttpRequest *req);
 /* 待读列表与全文 JSON 的数据版本：本程序只认 v=1；不是 1（含缺失）时解析函数返回
  * KEED_ERR_VERSION，*err 为 KEED_MSG_VERSION（与普通格式错误 -1 区分开，调用方提示升级） */
 #define KEED_DATA_VERSION 1

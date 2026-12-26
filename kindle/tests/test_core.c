@@ -5,6 +5,7 @@
 #include "../src/font.h"
 #include "../src/json.h"
 #include "../src/keed_cache.h"
+#include "../src/keed_image.h" /* keed: 票 14 图片 */
 #include "../src/sources.h"
 #include "../src/text.h"
 #include "../src/util.h"
@@ -963,6 +964,273 @@ static void test_keed_version(void) {
     free(err);
 }
 
+/* ------------------------------------------------------------------ */
+/* keed: 精读图片（票 14）：占位解析 / 排版尺寸 / PNG 解码 / 缩放        */
+/* ------------------------------------------------------------------ */
+
+static void test_keed_image_placeholder(void) {
+    int n = 0, w = 0, h = 0;
+    CHECK(keed_image_placeholder("[图:1 1000x563]", &n, &w, &h) == 1 && n == 1 && w == 1000 && h == 563,
+          "占位 [图:1 1000x563] 解析出 N=1、1000x563");
+    CHECK(keed_image_placeholder("[图:20 480x99999]", &n, &w, &h) == 1 && n == 20 && w == 480 && h == 99999,
+          "占位 [图:20 480x99999] 解析出 N=20、480x99999");
+    static const char *const not_img[] = {
+        "[图]",                 /* 下载失败的图：没有编号 */
+        "[图:1 1000x563] 说明", /* 后面还有文字：不是整段占位 */
+        "见 [图:1 1000x563]",
+        "[图:0 10x10]",         /* N 从 1 开始 */
+        "[图:1 0x10]",
+        "[图:1 10x]",
+        "[图:-1 10x10]",
+        "[图:1 10X10]",
+        "[图:1  10x10]",
+        "[图:x 10x10]",
+        "",
+    };
+    for (size_t i = 0; i < sizeof(not_img) / sizeof(not_img[0]); i++)
+        CHECK(keed_image_placeholder(not_img[i], &n, &w, &h) == 0, "不是图片占位的段落按普通文字处理");
+    CHECK(keed_image_placeholder(NULL, &n, &w, &h) == 0, "NULL 段落不是占位");
+
+    /* 跨端样本：带图文章按出现顺序收集 2 张 */
+    char *body = read_fixture("keed/a/35a6018df9b8.json");
+    Item it;
+    memset(&it, 0, sizeof(it));
+    it.kind = (char *)"keed";
+    it.id = (char *)"35a6018df9b8";
+    Doc doc;
+    char *err = NULL;
+    CHECK(text_parse_keed_article(body, strlen(body), &it, &doc, &err) == 0, "带图样本解析成功");
+    KeedImage imgs[KEED_IMAGE_MAX];
+    int ni = keed_image_collect(doc.paras, doc.nparas, imgs, KEED_IMAGE_MAX);
+    CHECK(ni == 2 && imgs[0].n == 1 && imgs[0].w == 1000 && imgs[0].h == 563 && imgs[1].n == 2 &&
+              imgs[1].w == 480 && imgs[1].h == 320,
+          "带图样本收集到 2 张：1 = 1000x563，2 = 480x320");
+    CHECK(keed_image_collect(doc.paras, doc.nparas, imgs, 1) == 1 && imgs[0].n == 1, "收集图片不超过 cap");
+    doc_free(&doc);
+    free(err);
+    free(body);
+}
+
+static void test_keed_image_fit(void) {
+    int dw = 0, dh = 0;
+    /* 正文 682 宽、页面 1006 高（800×1200 预览屏） */
+    CHECK(keed_image_fit(1000, 563, 682, 1006, &dw, &dh) == 0 && dw == 682 && dh == 384,
+          "1000x563 缩到正文宽 682 → 682x384，不单独占页");
+    CHECK(keed_image_fit(480, 320, 682, 1006, &dw, &dh) == 0 && dw == 480 && dh == 320,
+          "480x320 比正文窄：保持原尺寸，不放大");
+    CHECK(keed_image_fit(300, 1500, 682, 1006, &dw, &dh) == 1 && dw == 201 && dh == 1006,
+          "300x1500 比一页还高：按页高缩到 201x1006，单独占一页");
+    CHECK(keed_image_fit(1000, 2000, 682, 1006, &dw, &dh) == 1 && dw == 503 && dh == 1006,
+          "1000x2000 先缩到正文宽 682x1364，仍超页高 → 503x1006");
+    CHECK(keed_image_fit(682, 1006, 682, 1006, &dw, &dh) == 0 && dw == 682 && dh == 1006,
+          "刚好一页高不算超出");
+    CHECK(keed_image_fit(3000, 2, 682, 1006, &dw, &dh) == 0 && dw == 682 && dh == 1,
+          "极扁的图高度至少 1 像素");
+}
+
+static char *read_fixture_len(const char *name, size_t *len) {
+    char path[512];
+    snprintf(path, sizeof(path), "tests/fixtures/%s", name);
+    char *s = read_file(path, len);
+    if (!s) {
+        printf("FATAL missing fixture %s\n", path);
+        exit(2);
+    }
+    return s;
+}
+
+static void test_keed_image_decode(void) {
+    size_t len = 0;
+    unsigned char *png = (unsigned char *)read_fixture_len("keed/a/35a6018df9b8/1.png", &len);
+    int w = 0, h = 0;
+    CHECK(keed_image_info(png, len, &w, &h) == 0 && w == 1000 && h == 563, "PNG 头：样本 1.png 是 1000x563");
+    unsigned char *px = keed_image_decode_gray(png, len, &w, &h);
+    CHECK(px && w == 1000 && h == 563, "4 位调色板 PNG 解码成 1000x563 灰度");
+    if (px) {
+        /* 样本由 conftest.make_image 生成：左上角渐变起点为黑、(w/8,h/8)-(w/3,h/3) 白块、右下椭圆 (30,60,200) → 灰 68 */
+        CHECK(px[0] == 0, "左上角像素 = 0（黑）");
+        CHECK(px[128 * 1000 + 229] == 255, "白块中心 (229,128) = 255");
+        CHECK(px[422 * 1000 + 750] == 68, "椭圆中心 (750,422) = 68");
+        int bad = 0;
+        for (size_t i = 0; i < 1000u * 563u; i++)
+            if (px[i] % 17 != 0) bad++;
+        CHECK(bad == 0, "16 级灰原样保留（每个像素都是 17 的倍数）");
+    }
+    keed_image_free(px);
+
+    size_t len2 = 0;
+    unsigned char *png2 = (unsigned char *)read_fixture_len("keed/a/35a6018df9b8/2.png", &len2);
+    CHECK(keed_image_info(png2, len2, &w, &h) == 0 && w == 480 && h == 320, "PNG 头：样本 2.png 是 480x320");
+
+    /* 损坏：截断（头完整、数据不全）→ 头能读出尺寸，但解码失败；垃圾数据 → 头就读不出 */
+    unsigned char *cut = keed_image_decode_gray(png2, 200, &w, &h);
+    CHECK(cut == NULL, "截断的 PNG 解码失败返回 NULL（不崩溃）");
+    CHECK(keed_image_info(png2, 200, &w, &h) == 0 && w == 480 && h == 320, "截断的 PNG 头仍可读出尺寸");
+    const unsigned char junk[] = "<html>404</html>";
+    CHECK(keed_image_info(junk, sizeof(junk) - 1, &w, &h) != 0, "HTML 不是 PNG：读头失败");
+    CHECK(keed_image_decode_gray(junk, sizeof(junk) - 1, &w, &h) == NULL, "HTML 解码失败返回 NULL");
+    CHECK(keed_image_info(NULL, 0, &w, &h) != 0 && keed_image_decode_gray(NULL, 0, &w, &h) == NULL,
+          "空数据读头/解码都失败");
+    free(png);
+    free(png2);
+
+    /* 8 位灰度 PNG（预览里 canvas_write_png 生成的就是这种）也能解码 */
+    Canvas c;
+    canvas_init(&c, 30, 20);
+    canvas_clear(&c, 255);
+    canvas_rect(&c, 0, 0, 10, 20, 0);
+    char tmpl[] = "/tmp/nr-keedimg-XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    CHECK(dir != NULL, "图片测试临时目录");
+    if (dir) {
+        char path[256];
+        snprintf(path, sizeof(path), "%s/g.png", dir);
+        CHECK(canvas_write_png(&c, path) == 0, "写出 8 位灰度 PNG");
+        size_t gl = 0;
+        unsigned char *g = (unsigned char *)read_file(path, &gl);
+        px = keed_image_decode_gray(g, gl, &w, &h);
+        CHECK(px && w == 30 && h == 20 && px[5] == 0 && px[25] == 255 && px[19 * 30 + 29] == 255,
+              "8 位灰度 PNG 解码像素正确");
+        keed_image_free(px);
+        free(g);
+        remove(path);
+        rmdir(dir);
+    }
+    canvas_free(&c);
+}
+
+static void test_keed_image_blit(void) {
+    /* 4x2 → 2x1：每个目标像素是 2x2 块的平均 */
+    const unsigned char src[8] = {0, 100, 200, 255, 100, 0, 255, 255};
+    Canvas c;
+    canvas_init(&c, 6, 4);
+    canvas_clear(&c, 255);
+    keed_image_blit(&c, 1, 1, 2, 1, src, 4, 2);
+    CHECK(c.px[1 * 6 + 1] == 50 && c.px[1 * 6 + 2] == 241, "4x2 面积平均缩成 2x1：50、241");
+    CHECK(c.px[0] == 255 && c.px[1 * 6 + 3] == 255 && c.px[2 * 6 + 1] == 255, "画布其余部分不动");
+    /* 原尺寸：逐像素拷贝 */
+    canvas_clear(&c, 255);
+    keed_image_blit(&c, 0, 0, 4, 2, src, 4, 2);
+    CHECK(c.px[0] == 0 && c.px[1] == 100 && c.px[2] == 200 && c.px[3] == 255 && c.px[6] == 100 && c.px[7] == 0,
+          "不缩放时逐像素拷贝");
+    /* 超出画布的部分裁掉，不越界写 */
+    canvas_clear(&c, 255);
+    keed_image_blit(&c, 4, 3, 4, 2, src, 4, 2);
+    CHECK(c.px[3 * 6 + 4] == 0 && c.px[3 * 6 + 5] == 100, "超出右下角的部分裁掉");
+    keed_image_blit(&c, -3, -1, 4, 2, src, 4, 2);
+    CHECK(c.px[0] == 255, "从画布外左上开始也只画可见部分");
+    canvas_free(&c);
+}
+
+static void test_keed_image_request(void) {
+    HttpRequest req;
+    CHECK(sources_build_keed_image_request("35a6018df9b8", 2, &req) == 0 && strcmp(req.method, "GET") == 0 &&
+              strcmp(req.url, "https://kangqingfei.cn/keed/a/35a6018df9b8/2.png") == 0,
+          "keed 图片地址 = 站点根/a/<id>/<N>.png");
+    CHECK(sources_build_keed_image_request("../x", 1, &req) != 0 && req.url[0] == '\0', "非法 id 不拼图片地址");
+    CHECK(sources_build_keed_image_request("35a6018df9b8", 0, &req) != 0, "N 从 1 开始");
+    setenv("NEWSREADER_KEED_SITE", "http://192.168.1.5:8000/k/", 1);
+    CHECK(sources_build_keed_image_request("abc123", 7, &req) == 0 &&
+              strcmp(req.url, "http://192.168.1.5:8000/k/a/abc123/7.png") == 0,
+          "图片地址跟随 NEWSREADER_KEED_SITE");
+    unsetenv("NEWSREADER_KEED_SITE");
+}
+
+static int count_entries(const char *dir) {
+    DIR *d = opendir(dir);
+    if (!d) return -1;
+    int n = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL)
+        if (de->d_name[0] != '.') n++;
+    closedir(d);
+    return n;
+}
+
+static void test_keed_cache_images(void) {
+    char tmpl[] = "/tmp/nr-keedcache-XXXXXX";
+    char *home = keed_tmp_home(tmpl);
+    if (!home) return;
+    const char *id = "35a6018df9b8";
+    size_t l1 = 0, l2 = 0;
+    char *png1 = read_fixture_len("keed/a/35a6018df9b8/1.png", &l1);
+    char *png2 = read_fixture_len("keed/a/35a6018df9b8/2.png", &l2);
+
+    /* 全文还没缓存：不知道要哪些图 */
+    KeedImage miss[KEED_IMAGE_MAX];
+    CHECK(keed_cache_missing_images(home, id, miss, KEED_IMAGE_MAX) == 0, "全文没缓存时没有待下载的图");
+    char *art = read_fixture("keed/a/35a6018df9b8.json");
+    keed_cache_save_article(home, id, art, strlen(art));
+    int nm = keed_cache_missing_images(home, id, miss, KEED_IMAGE_MAX);
+    CHECK(nm == 2 && miss[0].n == 1 && miss[0].w == 1000 && miss[0].h == 563 && miss[1].n == 2 &&
+              miss[1].w == 480 && miss[1].h == 320,
+          "全文缓存后：缺 2 张图（按占位顺序，带占位尺寸）");
+
+    char *p1 = keed_cache_image_path(home, id, 1);
+    char want[600];
+    snprintf(want, sizeof(want), "%s/keed/a/%s/1.png", home, id);
+    CHECK(p1 && strcmp(p1, want) == 0, "图片缓存路径 = <home>/keed/a/<id>/<N>.png");
+    free(p1);
+    CHECK(keed_cache_image_path(home, "../x", 1) == NULL && keed_cache_image_path(home, id, 0) == NULL,
+          "非法 id 或 N<1 没有缓存路径");
+
+    CHECK(!keed_cache_has_image(home, id, 1), "下载前图片不在缓存");
+    /* 尺寸和占位不一致、不是 PNG：拒绝保存（不把错误页写成图） */
+    CHECK(keed_cache_save_image(home, id, 1, 480, 320, png1, l1) != 0, "1000x563 的图当成 480x320 保存被拒绝");
+    CHECK(keed_cache_save_image(home, id, 1, 1000, 563, "<html>", 6) != 0, "不是 PNG 拒绝保存");
+    CHECK(!keed_cache_has_image(home, id, 1), "被拒绝的图不进缓存");
+    CHECK(keed_cache_save_image(home, id, 1, 1000, 563, png1, l1) == 0, "尺寸一致的 PNG 保存成功");
+    CHECK(keed_cache_has_image(home, id, 1), "保存后图片在缓存里");
+    size_t gl = 0;
+    char *gp = keed_cache_image_path(home, id, 1);
+    char *got = read_file(gp, &gl);
+    CHECK(got && gl == l1 && memcmp(got, png1, l1) == 0, "缓存的图片与下载的逐字节一致");
+    free(got);
+    free(gp);
+    char idir[600];
+    snprintf(idir, sizeof(idir), "%s/keed/a/%s", home, id);
+    CHECK(!dir_has_tmp(idir), "图片目录里不留 .tmp（先写临时文件再改名）");
+    nm = keed_cache_missing_images(home, id, miss, KEED_IMAGE_MAX);
+    CHECK(nm == 1 && miss[0].n == 2, "保存 1 张后只缺第 2 张");
+    CHECK(keed_cache_save_image(home, id, 2, 480, 320, png2, l2) == 0, "第 2 张保存成功");
+    CHECK(keed_cache_missing_images(home, id, miss, KEED_IMAGE_MAX) == 0, "两张都在：不缺图");
+
+    /* 没有图片的文章：没有待下载的图，也不建图片目录 */
+    char *plain = read_fixture("keed/a/cf2293cd6388.json");
+    keed_cache_save_article(home, "cf2293cd6388", plain, strlen(plain));
+    CHECK(keed_cache_missing_images(home, "cf2293cd6388", miss, KEED_IMAGE_MAX) == 0, "没有 [图:N] 的文章不缺图");
+    char pdir[600];
+    snprintf(pdir, sizeof(pdir), "%s/keed/a/cf2293cd6388", home);
+    CHECK(count_entries(pdir) == -1, "没有图的文章没有图片目录");
+
+    /* 清理：列表里还有的文章保留图片目录；移除的文章连图片目录一起删（含残留的 .tmp） */
+    char stale[700];
+    snprintf(stale, sizeof(stale), "%s/3.png.tmp", idir);
+    write_file(stale, "half", 4);
+    ItemList keep;
+    itemlist_init(&keep);
+    Item k;
+    memset(&k, 0, sizeof(k));
+    k.kind = xstrdup("keed");
+    k.id = xstrdup(id);
+    itemlist_push(&keep, k);
+    CHECK(keed_cache_prune(home, &keep) == 1, "清理只删掉不在列表里的 1 篇全文");
+    CHECK(keed_cache_has_image(home, id, 1) && keed_cache_has_image(home, id, 2) && count_entries(idir) == 2,
+          "列表里还有的文章：图片保留，残留的 .tmp 被清掉");
+    itemlist_free(&keep);
+    itemlist_init(&keep);
+    CHECK(keed_cache_prune(home, &keep) == 1, "文章从列表移除：全文被删");
+    CHECK(count_entries(idir) == -1 && !keed_cache_has_image(home, id, 1), "文章从列表移除：图片目录一起删除");
+    char adir[600];
+    snprintf(adir, sizeof(adir), "%s/keed/a", home);
+    CHECK(count_entries(adir) == 0, "清理后 a/ 目录是空的");
+    itemlist_free(&keep);
+    free(plain);
+    free(art);
+    free(png1);
+    free(png2);
+}
+
 static void test_wake_detection(void) {
     /* 正常 500ms 循环：三钟同步递增，不判唤醒 */
     CHECK(wake_from_suspend(500, 500, 500) == 0, "正常循环不触发待机唤醒");
@@ -1016,6 +1284,12 @@ int main(void) {
     test_keed_version();
     test_keed_cache_list();
     test_keed_cache_articles();
+    test_keed_image_placeholder(); /* keed: 票 14 */
+    test_keed_image_fit();
+    test_keed_image_decode();
+    test_keed_image_blit();
+    test_keed_image_request();
+    test_keed_cache_images();
     test_wake_detection();
     test_canvas_round_frame();
     printf("\n%d passed, %d failed\n", passed, failed);

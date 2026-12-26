@@ -33,8 +33,18 @@
 >     再 rename）；`src/app.c` 的 `keed_sync` / `open_keed` / `load_keed_article`：进入列表时同步（拉列表 → 下载缺的全文 →
 >     保存列表 → 清理），拉取失败退回缓存，全文先读缓存，目录页自动刷新也走同步，启动时书架篇数读缓存；
 >     `Makefile` 的 `PORTABLE_SRC` 加 `src/keed_cache.c`。
->   - 测试：`tests/test_core.c` 新增 keed 列表/全文/版本/缓存单元测试，`tests/preview.c` 新增精读回放
->     （10b：卡片 → 列表 → 阅读页 → 缓存同步与清理 → 断网回退 → 版本提示；10c：600×800 书架布局检查），
+>   - 票 14（精读图片）：新文件 `src/keed_image.{c,h}`（占位 `[图:N WxH]` 解析、排版尺寸 `keed_image_fit`、PNG 解码成 8 位灰度、
+>     面积平均缩放画到画布）和第三方 `vendor/stb_image.h`（v2.34，公有领域/MIT 二选一，见 `THIRD_PARTY_NOTICES.md`；只在
+>     `keed_image.c` 里编译，打开 `STBI_ONLY_PNG`、`STBI_NO_STDIO`、`STBI_NO_LINEAR`、`STBI_NO_HDR`、`STBI_NO_THREAD_LOCALS`，
+>     单边上限 16384、单张总像素上限 800 万）；`src/keed_cache.{c,h}` 新增图片缓存 `<home>/keed/a/<id>/<N>.png`
+>     （保存前核对 PNG 宽高和占位一致，先写 `.tmp` 再改名；`keed_cache_missing_images`；清理时连图片目录一起删）；
+>     `src/sources.{c,h}` 新增 `sources_build_keed_image_request`（`<站点根>/a/<id>/<N>.png`）；`src/app.{c,h}`：同步时
+>     全文之后补齐缺的图片（「同步图片 i/M」，单张失败不影响整篇，下次同步重试），排版时图片块缩到正文宽（不放大）、
+>     比一页高的按页高缩小并单独占一页，渲染时才解码、画完立即释放；缺图/尺寸不符/解码失败退回「[图]」
+>     （`RLine` 新增 type 3 和 `img_*` 字段）；`src/net.c` 的 curl 命令行路径改成二进制安全地找状态标记。
+>   - 测试：`tests/test_core.c` 新增 keed 列表/全文/版本/缓存/图片单元测试，`tests/preview.c` 新增精读回放
+>     （10b：卡片 → 列表 → 阅读页 → 缓存同步与清理 → 断网回退 → 版本提示 → 票 14 图片：页码与块尺寸、改字号重新分页、
+>     断网显示缓存图、坏图退回 [图]、大图单独占页、清理图片目录；10c：600×800 书架布局检查），
 >     `tests/fixtures/keed/` 是跨端样本副本（不要手改，用 `make keed-fixtures` 同步）。
 > - **发布**：推送 `kindle-v*` tag（如 `kindle-v1.1.12-keed1`）后，`.github/workflows/kindle-release.yml` 在 ubuntu 上
 >   用 zig 0.17.1 跑 `make test-san` / `make test` / `make preview` / `make kindle`（arm-linux-musleabi 软浮点，PW3）/

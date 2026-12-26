@@ -205,9 +205,15 @@ int net_fetch(void *ctx, const HttpRequest *req, FetchResp *resp) {
     }
     if (out_len > 0 && out) {
         /* 截掉末尾状态标记 */
+        /* keed: 票 14 图片是二进制（含 \0），不能用 strstr；从尾部往前找最后一个状态标记 */
         const char *marker = "\n__NR_HTTP_STATUS__:";
+        size_t mlen = strlen(marker);
         char *m = NULL;
-        for (char *p = out; (p = strstr(p, marker)) != NULL; p++) m = p;
+        for (size_t i = out_len >= mlen ? out_len - mlen + 1 : 0; i-- > 0;)
+            if (memcmp(out + i, marker, mlen) == 0) {
+                m = out + i;
+                break;
+            }
         if (m) {
             *m = '\0';
             out_len = (size_t)(m - out);

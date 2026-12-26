@@ -281,6 +281,15 @@ void sources_build_keed_article_request(const Item *item, HttpRequest *req) {
     append_no_cache(req);
 }
 
+/* keed: 票 14 精读图片请求 */
+int sources_build_keed_image_request(const char *id, int n, HttpRequest *req) {
+    memset(req, 0, sizeof(*req));
+    snprintf(req->method, sizeof(req->method), "GET");
+    if (!sources_keed_id_ok(id) || n < 1) return -1;
+    snprintf(req->url, sizeof(req->url), "%s/a/%s/%d.png", sources_keed_site(), id, n);
+    return 0;
+}
+
 void sources_build_request(const Feed *feed, const Cursor *cur, HttpRequest *req) {
     memset(req, 0, sizeof(*req));
     if (!feed) return;

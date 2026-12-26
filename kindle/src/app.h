@@ -67,13 +67,17 @@ typedef struct {
 } Hit;
 
 typedef struct {
-    int type; /* 0 文本，1 分隔线，2 占位（可带底色） */
+    int type; /* 0 文本，1 分隔线，2 占位（可带底色），3 图片（keed: 票 14） */
     char *text;
     int x, y;      /* 设计单位：文本为基线 y，分隔线为 y；x 为左边界 */
     int w;         /* 设计单位：分隔线宽度 / 占位宽度 */
     int px;        /* 文本实际像素字号 */
     int bold, gray, line_h; /* line_h 为设计单位 */
     int bg;
+    /* keed: 票 14 图片块（type 3）：text 是缓存里的 PNG 路径，y 是块顶（设计单位）；
+     * img_n/img_w/img_h 是占位 [图:N WxH] 里的编号和宽高，img_dw/img_dh 是画到屏幕上的像素尺寸。
+     * px/bold/line_h 是正文字号，渲染时解码失败就地改成「[图]」文字行。 */
+    int img_n, img_w, img_h, img_dw, img_dh;
 } RLine;
 
 typedef struct {
