@@ -272,7 +272,7 @@ def _mark(data_dir: Path, cfg: dict, iss: dict, gh, getter: Getter, page_getter:
         for label, url in candidates:
             paras, page_meta, err = _from_page(url, cfg, page_getter)
             if paras:
-                how = f"{label}（{url}）" if label != "原网页" else "原网页"
+                how = "原网页" if label == "原网页" else f"{label}（`{url.replace('`', '')}`）"
                 break
             tried.append(f"{label}：{err}")
 
@@ -285,7 +285,7 @@ def _mark(data_dir: Path, cfg: dict, iss: dict, gh, getter: Getter, page_getter:
     else:  # 列表里没有：用 issue 正文里的地址和网页元数据
         meta = {"title": page_meta.get("title", ""), "source": page_meta.get("source", ""),
                 "time": page_meta.get("time", ""), "url": body_url, "abstract": clip(paras[0], 160)}
-    if paras and meta["title"] and paras[0] == f"■ {meta['title']}":  # 正文开头重复的大标题
+    if meta["title"] and paras[0] == f"■ {meta['title']}":  # 正文开头重复的大标题
         paras = paras[1:] or paras
     art = {"v": SCHEMA_VERSION, "id": aid, **{k: meta[k] for k in ("title", "source", "time", "url", "abstract")},
            "paras": paras}
@@ -293,8 +293,7 @@ def _mark(data_dir: Path, cfg: dict, iss: dict, gh, getter: Getter, page_getter:
     _dump(art_path, art)
     _complete_title(gh, iss, aid, art["title"])
     # 评论里不放文章标题等外部文本，避免 feed 里的 @提及 之类被 GitHub 解析
-    how_md = how.replace("（", "（`", 1).replace("）", "`）") if how.endswith("）") else how
-    gh.comment(number, f"✅ 已抓取全文（来源：{how_md}，{len(paras)} 段）。\n\n"
+    gh.comment(number, f"✅ 已抓取全文（来源：{how}，{len(paras)} 段）。\n\n"
                        f"- 全文：{site}/a/{aid}.json\n- 待读列表：{site}/reading.html\n\n"
                        "关闭这个 issue 即视为读完，文章会从待读列表移除（全文保留）。")
 

@@ -23,6 +23,28 @@ def _norm(s: str) -> str:
     return _WS.sub(" ", s).strip()
 
 
+def _pre_text(node: Tag) -> str:
+    """代码块文本：<br> 当换行（公众号代码块每行一个 span、行间用 <br>），&nbsp; 当空格。"""
+    out: list[str] = []
+    for d in node.descendants:
+        if isinstance(d, Comment):
+            continue
+        if isinstance(d, NavigableString):
+            out.append(str(d))
+        elif isinstance(d, Tag) and d.name == "br":
+            out.append("\n")
+    return "".join(out).replace("\xa0", " ")
+
+
+def _has_text(node) -> bool:
+    return isinstance(node, NavigableString) and not isinstance(node, Comment) and bool(node.strip())
+
+
+def _is_inline(pre: Tag, text: str) -> bool:
+    """单行、并且同一段里前后还有文字的 <pre> 是行内代码。"""
+    return "\n" not in text.strip() and (_has_text(pre.previous_sibling) or _has_text(pre.next_sibling))
+
+
 class _Builder:
     def __init__(self) -> None:
         self.paras: list[str] = []
@@ -66,9 +88,13 @@ class _Builder:
                 self.flush()
                 self.prefix = ""
             elif name == "pre":
-                self.flush()
                 inner = child.find("pre")  # trafilatura 输出 <pre>（缩进排版）<pre>代码</pre></pre>
-                self._code((inner or child).get_text())
+                text = _pre_text(inner or child)
+                if inner is None and _is_inline(child, text):
+                    self.buf.append(text)  # trafilatura 把行内 <code> 输出成段落里的 <pre>
+                    continue
+                self.flush()
+                self._code(text)
             elif name == "img":
                 self.flush()
                 self.emit("[图]")

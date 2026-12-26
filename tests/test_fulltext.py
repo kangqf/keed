@@ -209,3 +209,35 @@ def test_article_missing_from_recent_lists_uses_address_in_issue_body(env):
     assert [it["issue"] for it in read_json(data / "docs" / "reading.json")["items"]] == [43]
     assert gh.titles == [(43, "read: 0123456789ab Old post about kernel fuzzing")]
     assert len(gh.comments) == 1 and "✅" in gh.comments[0][1]
+
+
+def test_code_block_lines_separated_by_br_are_split(env):
+    """公众号（wechat2rss 全文）的代码块：每行一个 <span>，行之间用 <br>，空格是 &nbsp;。"""
+    html = ('<pre><code><span><span>curl -sk&nbsp;https://t.example.com/</span></span><span><br /></span>'
+            '<span><span>&nbsp;&nbsp;├─ print_r 回显</span></span><span><br /></span>'
+            '<span><span>grep -oE livewire blog.html</span></span></code></pre>')
+    assert paras_of(env, html) == [
+        "    curl -sk https://t.example.com/",
+        "      ├─ print_r 回显",
+        "    grep -oE livewire blog.html",
+    ]
+
+
+def test_inline_code_on_original_page_stays_inside_its_paragraph(env):
+    """trafilatura 把行内 <code> 输出成段落里的 <pre>，不能当成代码块拆开。"""
+    cfg, data, http, items = crawl(env, [TEASER])
+    aid = items[0]["id"]
+    article = (f"<p>{BODY_1}</p>"
+               "<p>The form uses <code>&lt;s:textfield&gt;</code> to render the card number input field.</p>"
+               f"<p>{BODY_2}</p><pre><code>mvn package\njava -jar app.jar</code></pre>")
+    gh = FakeGitHub([issue(42, f"read: {aid}")])
+    handle_issue(data, cfg, 42, gh=gh, getter=http, page_getter=FakeHTTP({POST: blog_page(article)}),
+                 now=bj(2026, 12, 28, 10, 5))
+
+    assert read_json(data / "docs" / "a" / f"{aid}.json")["paras"] == [
+        BODY_1,
+        "The form uses <s:textfield> to render the card number input field.",
+        BODY_2,
+        "    mvn package",
+        "    java -jar app.jar",
+    ]
