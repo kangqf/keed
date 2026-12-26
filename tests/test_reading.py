@@ -210,3 +210,73 @@ def test_article_not_in_recent_lists_gets_failure_comment_and_stays_out_of_readi
     assert read_json(data / "docs" / "reading.json")["items"] == []
     assert gh.titles == []
     assert len(gh.comments) == 1 and "找不到" in gh.comments[0][1]
+
+
+# ---------------------------------------------------------------- 跨端样本（票 09 Kindle 回放测试直接使用）
+
+import os  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+FIXTURES = Path(__file__).parent / "fixtures" / "reading"
+FEED_CN = "https://sec-cn.example.com/rss.xml"
+
+CN_HTML = (
+    "<p>本文复现了某 OA 系统的<strong>前台反序列化</strong>漏洞，并给出检测思路。"
+    + "漏洞位于文件上传接口，攻击者无需登录即可触发，影响多个历史版本。" * 15 + "</p>"
+    "<h3>一、环境搭建</h3>"
+    "<ol><li>下载 9.0 版本安装包</li><li>使用默认配置启动服务</li></ol>"
+    "<h3>二、漏洞分析</h3>"
+    "<p>入口在 <code>UploadServlet</code>，关键代码如下：</p>"
+    "<pre>public void doPost(HttpServletRequest req) {\n"
+    "    ObjectInputStream in = new ObjectInputStream(req.getInputStream());\n"
+    "    in.readObject();\n}</pre>"
+    '<figure><img src="https://sec-cn.example.com/1.png"><figcaption>调用栈</figcaption></figure>'
+    "<p>修复建议：升级到最新版本，<br>或在网关层拦截该接口。</p>"
+)
+
+
+def test_cross_end_samples_match_committed_fixtures(env):
+    cfg, data, set_feeds = env
+    set_feeds([("", "Blog A", FEED), ("", "安全客博客", FEED_CN)])
+    http = FakeHTTP({
+        FEED: rss_full("Blog A", [
+            ENTRY,
+            {"title": "Weekly security news roundup", "link": "https://blog-a.example.com/p/weekly-52",
+             "pub": bj(2026, 12, 26, 9, 0), "desc": "This week: browser 0day patched, new ransomware family.",
+             "content": "<p>Short teaser.</p>"},
+        ]),
+        FEED_CN: rss_full("安全客博客", [
+            {"title": "某 OA 前台反序列化漏洞分析", "link": "https://sec-cn.example.com/post/1024?utm_source=rss",
+             "pub": bj(2026, 12, 27, 21, 15), "desc": "本文复现了某 OA 系统的前台反序列化漏洞。", "content": CN_HTML},
+        ]),
+    })
+    run_daily(data, cfg, getter=http, now=bj(2026, 12, 28, 7, 30))
+    items = {it["title"]: it["id"] for it in read_json(data / "docs" / "feed" / "2026-12-28.json")["items"]}
+    gh = FakeGitHub([
+        issue(41, f"read: {items['Fuzzing the kernel network stack']}", created_at="2026-12-28T01:10:00Z"),
+        issue(42, f"read: {items['某 OA 前台反序列化漏洞分析']}", created_at="2026-12-28T02:02:00Z"),
+        issue(43, f"read: {items['Weekly security news roundup']}", created_at="2026-12-28T03:30:00Z"),
+    ])
+    for n in (41, 42, 43):
+        handle_issue(data, cfg, n, gh=gh, getter=http, now=bj(2026, 12, 28, 11, 40))
+
+    docs = data / "docs"
+    produced = {"reading.json": (docs / "reading.json").read_bytes()}
+    for p in sorted((docs / "a").glob("*.json")):
+        produced[f"a/{p.name}"] = p.read_bytes()
+    if os.environ.get("KEED_UPDATE_FIXTURES"):
+        for rel, b in produced.items():
+            (FIXTURES / rel).parent.mkdir(parents=True, exist_ok=True)
+            (FIXTURES / rel).write_bytes(b)
+    committed = {str(p.relative_to(FIXTURES)): p.read_bytes() for p in FIXTURES.rglob("*.json")}
+    assert committed == produced
+
+    # 待读列表：新标记的在前
+    assert [it["issue"] for it in read_json(docs / "reading.json")["items"]] == [43, 42, 41]
+    # 样本里的段落覆盖阅读器要处理的各种形态
+    paras = [p for rel in produced if rel.startswith("a/") for p in read_json(FIXTURES / rel)["paras"]]
+    assert any(p.startswith("■ ") for p in paras)
+    assert any(p.startswith("• ") for p in paras)
+    assert any(p.startswith("    ") for p in paras)
+    assert "[图]" in paras
+    assert any(p[:1] not in ("■", "•", " ", "[", ">") for p in paras)
