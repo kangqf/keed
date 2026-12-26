@@ -9,7 +9,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] 从 feed 全文和原网页两种来源都能取出图片地址：支持 `src`、`data-src`（公众号）、`data-original`、`srcset` 里最大的那张；相对地址按文章 URL 补全；跳过 SVG、data: URI 和小于 64×64 的图（图标、表情）
 - [ ] 下载时设超时；原图大于 5MB 的跳过；Content-Type 必须是 image/*；公众号图片（mmbiz.qpic.cn 等）带 `Referer: https://mp.weixin.qq.com/`

@@ -9,7 +9,7 @@
 
 **Blocked by:** 13
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] 引入 stb_image（公有领域，单头文件），只启用 PNG 解码（STBI_ONLY_PNG），在 THIRD_PARTY_NOTICES 和 kindle/README 的 keed 段落里登记
 - [x] 同步：先下载全文，再下载缺少的图片，进度里算上图片；单张图片下载失败不影响整篇；按文章清理时连图片目录一起删除
