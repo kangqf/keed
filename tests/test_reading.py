@@ -232,9 +232,36 @@ WEEKLY_PAGE = (
 ).encode("utf-8")
 
 
+# 带图的公众号文章（wechat2rss 全文 feed 的写法：图片地址在 data-src，src 是 data: 占位；票 13）
+FEED_WX = "https://wechat2rss.example.com/feed/keed-fixture.xml"
+WX_IMG_1 = "https://mmbiz.qpic.cn/mmbiz_png/keedFixture01/640?wx_fmt=png"
+WX_IMG_2 = "https://mmbiz.qpic.cn/mmbiz_gif/keedFixture02/640?wx_fmt=gif"
+WX_HTML = (
+    "<section><p>某 CMS 在最新版本里悄悄修复了一处前台 SQL 注入。本文从补丁对比入手，定位漏洞点并给出利用条件。"
+    + "补丁只改动了一行参数过滤，但影响所有使用默认配置的站点。" * 20 + "</p>"
+    "<h2>补丁对比</h2>"
+    '<p><img class="rich_pages wxw-img" src="data:image/svg+xml,%3C%3Fxml%20version%3D%271.0%27%3F%3E" '
+    f'data-src="{WX_IMG_1}" data-ratio="0.5625" data-w="1600"></p>'
+    "<p>左边是旧版本，右边是新版本，新增了对 order 参数的白名单校验。</p>"
+    "<h2>复现过程</h2>"
+    f'<p><img src="data:image/svg+xml,%3Csvg%3E%3C/svg%3E" data-src="{WX_IMG_2}" data-type="gif"></p>'
+    "<p>动图演示了从注入点到读出管理员密码哈希的全过程。</p></section>"
+)
+
+
+def _png_pixels(b: bytes):
+    from PIL import Image
+    import io
+
+    img = Image.open(io.BytesIO(b))
+    return img.size, img.convert("L").tobytes()
+
+
 def test_cross_end_samples_match_committed_fixtures(env):
+    from conftest import FakeImages, make_image
+
     cfg, data, set_feeds = env
-    set_feeds([("", "Blog A", FEED), ("", "安全客博客", FEED_CN)])
+    set_feeds([("", "Blog A", FEED), ("", "安全客博客", FEED_CN), ("", "某安全公众号", FEED_WX)])
     http = FakeHTTP({
         FEED: rss_full("Blog A", [
             ENTRY,
@@ -246,6 +273,10 @@ def test_cross_end_samples_match_committed_fixtures(env):
             {"title": "某 OA 前台反序列化漏洞分析", "link": "https://sec-cn.example.com/post/1024?utm_source=rss",
              "pub": bj(2026, 12, 27, 21, 15), "desc": "本文复现了某 OA 系统的前台反序列化漏洞。", "content": CN_HTML},
         ]),
+        FEED_WX: rss_full("某安全公众号", [
+            {"title": "某 CMS 前台 SQL 注入：从补丁对比到利用", "link": "https://mp.weixin.qq.com/s/KeedFixtureImg02",
+             "pub": bj(2026, 12, 27, 22, 40), "desc": "从补丁对比入手定位某 CMS 前台 SQL 注入。", "content": WX_HTML},
+        ]),
     })
     run_daily(data, cfg, getter=http, now=bj(2026, 12, 28, 7, 30))
     items = {it["title"]: it["id"] for it in read_json(data / "docs" / "feed" / "2026-12-28.json")["items"]}
@@ -253,27 +284,49 @@ def test_cross_end_samples_match_committed_fixtures(env):
         issue(41, f"read: {items['Fuzzing the kernel network stack']}", created_at="2026-12-28T01:10:00Z"),
         issue(42, f"read: {items['某 OA 前台反序列化漏洞分析']}", created_at="2026-12-28T02:02:00Z"),
         issue(43, f"read: {items['Weekly security news roundup']}", created_at="2026-12-28T03:30:00Z"),
+        issue(44, f"read: {items['某 CMS 前台 SQL 注入：从补丁对比到利用']}", created_at="2026-12-28T03:35:00Z"),
     ])
     # 周报的 feed 只有摘要，走原网页回退（页面里有引用和表格，样本覆盖阅读器要处理的全部段落形态）
     pages = FakeHTTP({"https://blog-a.example.com/p/weekly-52": WEEKLY_PAGE})
-    for n in (41, 42, 43):
-        handle_issue(data, cfg, n, gh=gh, getter=http, page_getter=pages, now=bj(2026, 12, 28, 11, 40))
+    # 公众号文章的两张图：1600x900 的 PNG（缩到 1000 宽；不用 JPEG，免得不同 libjpeg 解码出的像素不同）和两帧 GIF（只取第一帧）；另外两篇里的图下载失败（404）
+    images = FakeImages({WX_IMG_1: ("image/png", make_image(1600, 900)),
+                         WX_IMG_2: ("image/gif", make_image(480, 320, fmt="GIF", frames=2))})
+    for n in (41, 42, 43, 44):
+        handle_issue(data, cfg, n, gh=gh, getter=http, page_getter=pages, image_getter=images,
+                     now=bj(2026, 12, 28, 11, 40))
 
     docs = data / "docs"
     produced = {"reading.json": (docs / "reading.json").read_bytes()}
-    for p in sorted((docs / "a").glob("*.json")):
-        produced[f"a/{p.name}"] = p.read_bytes()
+    for p in sorted((docs / "a").rglob("*")):
+        if p.is_file():
+            produced[p.relative_to(docs).as_posix()] = p.read_bytes()
     if os.environ.get("KEED_UPDATE_FIXTURES"):
+        for old in FIXTURES.rglob("*"):
+            if old.is_file() and old.relative_to(FIXTURES).as_posix() not in produced:
+                old.unlink()
         for rel, b in produced.items():
             (FIXTURES / rel).parent.mkdir(parents=True, exist_ok=True)
             (FIXTURES / rel).write_bytes(b)
-    committed = {str(p.relative_to(FIXTURES)): p.read_bytes() for p in FIXTURES.rglob("*.json")}
-    assert committed == produced
+    committed = {p.relative_to(FIXTURES).as_posix(): p.read_bytes() for p in FIXTURES.rglob("*") if p.is_file()}
+    assert sorted(committed) == sorted(produced)
+    # JSON 逐字节一致；PNG 比较解码后的尺寸和像素（不同 zlib 版本压出来的字节可能不同）
+    for rel, b in produced.items():
+        if rel.endswith(".png"):
+            assert _png_pixels(committed[rel]) == _png_pixels(b), rel
+        else:
+            assert committed[rel] == b, rel
 
     # 待读列表：新标记的在前
-    assert [it["issue"] for it in read_json(docs / "reading.json")["items"]] == [43, 42, 41]
+    assert [it["issue"] for it in read_json(docs / "reading.json")["items"]] == [44, 43, 42, 41]
+    # 带图的那篇：占位、images 字段、PNG 文件三者一致
+    wx = read_json(FIXTURES / "a" / f"{items['某 CMS 前台 SQL 注入：从补丁对比到利用']}.json")
+    assert [p for p in wx["paras"] if p.startswith("[图")] == ["[图:1 1000x563]", "[图:2 480x320]"]
+    assert wx["images"] == [{"n": 1, "w": 1000, "h": 563}, {"n": 2, "w": 480, "h": 320}]
+    for im in wx["images"]:
+        assert _png_pixels(committed[f"a/{wx['id']}/{im['n']}.png"])[0] == (im["w"], im["h"])
     # 样本里的段落覆盖阅读器要处理的各种形态
-    paras = [p for rel in produced if rel.startswith("a/") for p in read_json(FIXTURES / rel)["paras"]]
+    paras = [p for rel in produced if rel.endswith(".json") and rel.startswith("a/")
+             for p in read_json(FIXTURES / rel)["paras"]]
     assert any(p.startswith("■ ") for p in paras)
     assert any(p.startswith("• ") for p in paras)
     assert any(p.startswith("    ") for p in paras)

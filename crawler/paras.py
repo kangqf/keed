@@ -2,10 +2,14 @@
 
 普通段落、小标题（■ ）、列表项（• ）、代码块（每行缩进 4 个空格）、图片（[图]）、
 引用（> ）、表格（每行一段，单元格用 ` | ` 连接）；单篇最多 60KB（UTF-8），超出截断并追加提示。
+
+图片段落是 ImageRef：值仍是 "[图]"（下载失败时原样写出），url 属性是要下载的图片地址（已按文章地址补全）。
+精读处理按出现顺序下载，成功的换成 `[图:N WxH]`（票 13）。
 """
 from __future__ import annotations
 
 import re
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
@@ -17,6 +21,62 @@ _BLOCK = {
     "figcaption", "ul", "ol", "dl", "dt", "dd", "table", "thead", "tbody", "tfoot", "tr", "td", "th",
     "blockquote", "hr", "body", "html", "center", "details", "summary", "address",
 }
+
+
+IMG = "[图]"
+
+
+class ImageRef(str):
+    """图片段落：字符串值是 "[图]"，url 是图片地址（绝对地址）。"""
+
+    url: str
+
+    def __new__(cls, url: str) -> "ImageRef":
+        obj = super().__new__(cls, IMG)
+        obj.url = url
+        return obj
+
+
+def _largest_in_srcset(srcset: str) -> str:
+    """srcset 里描述符（800w / 2x）最大的地址；没有描述符按 1x 算。"""
+    best, best_v = "", -1.0
+    for part in srcset.split(","):
+        bits = part.split()
+        if not bits:
+            continue
+        v = 1.0
+        if len(bits) > 1 and bits[1][:-1].replace(".", "", 1).isdigit() and bits[1][-1:] in ("w", "x"):
+            v = float(bits[1][:-1])
+        if v > best_v:
+            best, best_v = bits[0], v
+    return best
+
+
+def _img_url(img: Tag, base: str) -> str:
+    """图片地址：data-src（公众号等懒加载）→ data-original → srcset 里最大的 → src；
+    跳过 data: URI，按文章地址补全成绝对地址。没有可用地址返回空串。"""
+    for cand in (img.get("data-src"), img.get("data-original"), _largest_in_srcset(img.get("srcset") or ""),
+                 img.get("src")):
+        cand = (cand or "").strip()
+        if cand and not cand.lower().startswith("data:"):
+            return urljoin(base, cand)
+    return ""
+
+
+MIN_SIDE = 64   # 宽和高都小于它的图（图标、表情）跳过
+
+
+def _px(v) -> int | None:
+    m = re.match(r"\s*(\d+)(?:px)?\s*$", str(v or ""))
+    return int(m.group(1)) if m else None
+
+
+def _skip_img(img: Tag, url: str) -> bool:
+    """SVG（按地址后缀）和 HTML 里标明宽高都小于 64 的图不下载。下载后才知道的 SVG / 小图由精读处理跳过。"""
+    if urlsplit(url).path.lower().endswith(".svg"):
+        return True
+    w, h = _px(img.get("width")), _px(img.get("height"))
+    return w is not None and h is not None and w < MIN_SIDE and h < MIN_SIDE
 
 
 def _norm(s: str) -> str:
@@ -46,14 +106,15 @@ def _is_inline(pre: Tag, text: str) -> bool:
 
 
 class _Builder:
-    def __init__(self) -> None:
+    def __init__(self, base_url: str = "") -> None:
+        self.base = base_url
         self.paras: list[str] = []
         self.buf: list[str] = []
         self.prefix = ""
         self.quote = 0   # 所在 blockquote 的层数
 
     def emit(self, text: str) -> None:
-        if self.quote and not text.startswith("    ") and text != "[图]":
+        if self.quote and not text.startswith("    ") and text != IMG:
             text = "> " + text
         self.paras.append(text)
 
@@ -96,8 +157,11 @@ class _Builder:
                 self.flush()
                 self._code(text)
             elif name == "img":
+                url = _img_url(child, self.base)
+                if not url or _skip_img(child, url):
+                    continue   # 图标、表情、SVG、只有 data: 占位的图：不占段落，也不打断所在段落
                 self.flush()
-                self.emit("[图]")
+                self.emit(ImageRef(url))
             elif name == "table":
                 self.flush()
                 self._table(child)
@@ -144,19 +208,29 @@ MAX_BYTES = 60 * 1024
 TRUNCATED = "……（全文超过 60KB，后面的内容已截断，完整内容请看原文链接）"
 
 
+# 图片段落按下载成功后最长的占位 `[图:20 1000x99999]` 计算，换成 `[图:N WxH]` 后也不会超出上限
+IMG_PLACEHOLDER_MAX = len("[图:20 1000x99999]".encode("utf-8"))
+
+
+def _size(p: str) -> int:
+    return IMG_PLACEHOLDER_MAX if isinstance(p, ImageRef) else len(p.encode("utf-8"))
+
+
 def truncate(paras: list[str], max_bytes: int = MAX_BYTES) -> list[str]:
     """段落 UTF-8 字节总数不超过 max_bytes（含截断提示）。超出时整段保留到放不下为止，
-    放不下的那一段按字符截短，最后追加一段截断提示。"""
-    if sum(len(p.encode("utf-8")) for p in paras) <= max_bytes:
+    放不下的那一段按字符截短（图片段落不截），最后追加一段截断提示。"""
+    if sum(_size(p) for p in paras) <= max_bytes:
         return paras
     budget = max_bytes - len(TRUNCATED.encode("utf-8"))
     out: list[str] = []
     for p in paras:
-        n = len(p.encode("utf-8"))
+        n = _size(p)
         if n <= budget:
             out.append(p)
             budget -= n
             continue
+        if isinstance(p, ImageRef):
+            break
         cut = p.encode("utf-8")[:budget].decode("utf-8", "ignore").rstrip()
         if cut and not p.startswith("    "):  # 代码行截一半没有意义，直接丢掉
             out.append(cut)
@@ -165,12 +239,13 @@ def truncate(paras: list[str], max_bytes: int = MAX_BYTES) -> list[str]:
     return out
 
 
-def html_to_paras(html: str, max_bytes: int = MAX_BYTES) -> list[str]:
-    """把一段 HTML 转成段落数组（单篇最多 max_bytes 字节）；空输入返回空列表。"""
+def html_to_paras(html: str, max_bytes: int = MAX_BYTES, base_url: str = "") -> list[str]:
+    """把一段 HTML 转成段落数组（单篇最多 max_bytes 字节）；空输入返回空列表。
+    base_url 是文章地址，用来补全图片的相对地址。"""
     if not html or not html.strip():
         return []
     soup = BeautifulSoup(html, "html.parser")
-    b = _Builder()
+    b = _Builder(base_url)
     b.walk(soup)
     b.flush()
     return truncate(b.paras, max_bytes)

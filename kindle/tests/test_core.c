@@ -661,20 +661,25 @@ static void test_keed_list(void) {
     char *err = NULL;
     int rc = sources_parse_keed_list(body, strlen(body), &list, &err);
     CHECK(rc == 0 && err == NULL, "keed 待读列表样本解析成功");
-    CHECK(list.n == 3, "keed 待读列表样本 3 篇");
-    if (list.n == 3) {
-        Item *a = &list.v[0];
+    CHECK(list.n == 4, "keed 待读列表样本 4 篇");
+    if (list.n == 4) {
+        /* keed: 票 13 新增的带图公众号文章（issue 44，最新标记，排第一） */
+        CHECK(list.v[0].kind && strcmp(list.v[0].kind, "keed") == 0 && strcmp(list.v[0].id, "35a6018df9b8") == 0 &&
+                  strcmp(list.v[0].title, "某 CMS 前台 SQL 注入：从补丁对比到利用") == 0 &&
+                  strcmp(list.v[0].source, "某安全公众号") == 0,
+              "keed 第 1 篇（带图公众号文章）id、标题与来源");
+        Item *a = &list.v[1];
         CHECK(a->kind && strcmp(a->kind, "keed") == 0, "keed 条目 kind=keed");
         CHECK(a->id && strcmp(a->id, "ce9ff8e08369") == 0, "keed 条目 id 保持列表顺序");
         CHECK(a->title && strcmp(a->title, "Weekly security news roundup") == 0, "keed 条目标题");
         CHECK(a->source && strcmp(a->source, "Blog A") == 0, "keed 条目来源");
         CHECK(a->time_text && strcmp(a->time_text, "12-26 09:00") == 0, "keed 条目时间");
         CHECK(a->url && strcmp(a->url, "https://blog-a.example.com/p/weekly-52") == 0, "keed 条目原文地址");
-        CHECK(strcmp(list.v[1].id, "f0526f8c2085") == 0 &&
-                  strcmp(list.v[1].title, "某 OA 前台反序列化漏洞分析") == 0 &&
-                  strcmp(list.v[1].source, "安全客博客") == 0,
-              "keed 第 2 篇中文标题与来源");
-        CHECK(strcmp(list.v[2].id, "cf2293cd6388") == 0, "keed 第 3 篇 id");
+        CHECK(strcmp(list.v[2].id, "f0526f8c2085") == 0 &&
+                  strcmp(list.v[2].title, "某 OA 前台反序列化漏洞分析") == 0 &&
+                  strcmp(list.v[2].source, "安全客博客") == 0,
+              "keed 第 3 篇中文标题与来源");
+        CHECK(strcmp(list.v[3].id, "cf2293cd6388") == 0, "keed 第 4 篇 id");
     }
     itemlist_free(&list);
     free(err);
@@ -808,7 +813,7 @@ static void test_keed_cache_list(void) {
     CHECK(keed_cache_save_list(home, body, strlen(body)) == 0, "保存待读列表");
     char *got = keed_cache_load_list(home, &len);
     CHECK(got && len == strlen(body) && memcmp(got, body, len) == 0, "读回的待读列表与保存的逐字节一致");
-    CHECK(keed_cache_count(home) == 3, "缓存列表篇数 = 样本 3 篇");
+    CHECK(keed_cache_count(home) == 4, "缓存列表篇数 = 样本 4 篇");
     free(got);
     free(body);
 }
@@ -913,7 +918,7 @@ static void test_keed_cache_articles(void) {
     char *list = read_fixture("keed/reading.json");
     keed_cache_save_list(home, list, strlen(list));
     itemlist_init(&keep);
-    CHECK(keed_cache_prune(home, &keep) == 1 && keed_cache_count(home) == 3, "清空全文后待读列表缓存仍在");
+    CHECK(keed_cache_prune(home, &keep) == 1 && keed_cache_count(home) == 4, "清空全文后待读列表缓存仍在");
     itemlist_free(&keep);
     free(list);
 
