@@ -1,14 +1,16 @@
 """推送入口。测试接缝：main(argv, now=, fetch_json=, send=, state_path=, environ=)。
 
 命令：
+  run              定时运行用（launchd 每 15 分钟一次）：自己判断该不该发，见 _run
   preview [日期]   只打印，不发送；不给日期时用今天，今天还没有数据就用站点上最新的一天
   resend <日期>    重发某天的摘要，不修改状态
   test             发一条格式测试消息
 
-状态文件（最后推送日期等）由票 04 的 run 命令读写；这里的三个命令都不会修改它。
+状态文件（最后推送日期、最后提醒日期）只有 run 会读写，其他命令都不碰它。
 """
 from __future__ import annotations
 
+import json
 import sys
 import urllib.error
 from datetime import date, datetime, timedelta, timezone
@@ -16,12 +18,15 @@ from pathlib import Path
 
 from . import seatalk
 from .config import ConfigError, load_config
-from .digest import build_messages, test_message
+from .digest import build_messages, reminder_message, test_message
 from .site import http_fetch_json
 
 BJ = timezone(timedelta(hours=8))
 DEFAULT_STATE = "~/.config/keed/state.json"
-USAGE = "用法：python3 -m pusher {preview [日期] | resend <日期> | test}"
+PUSH_HOUR = 9      # 9 点之前不推送
+REMIND_HOUR = 12   # 12 点后今天的数据还没生成就提醒
+LOOKBACK_DAYS = 7  # 含今天
+USAGE = "用法：python3 -m pusher {run | preview [日期] | resend <日期> | test}"
 
 
 class PushError(Exception):
@@ -48,10 +53,7 @@ def _load_day(cfg, fetch_json, day: str) -> dict:
 
 def _default_day(cfg, fetch_json, now: datetime) -> str:
     today = now.date().isoformat()
-    try:
-        days = [d["date"] for d in fetch_json(f"{cfg.site}/index.json").get("days", [])]
-    except (urllib.error.URLError, OSError, ValueError) as e:
-        raise PushError(f"读取站点索引失败：{e}") from None
+    days = _site_days(cfg, fetch_json)
     if today in days or not days:
         return today
     print(f"今天（{today}）还没有数据，预览最新的 {days[0]}", file=sys.stderr)
@@ -59,7 +61,7 @@ def _default_day(cfg, fetch_json, now: datetime) -> str:
 
 
 def _digest(cfg, day_obj: dict) -> list[str]:
-    return build_messages([day_obj], site=cfg.site, repo=cfg.repo, fmt=cfg.fmt, per_cat=cfg.per_cat)
+    return build_messages([day_obj], site=cfg.site, fmt=cfg.fmt, per_cat=cfg.per_cat)
 
 
 def _deliver(messages: list[str], cfg, send) -> int:
@@ -74,12 +76,83 @@ def _deliver(messages: list[str], cfg, send) -> int:
     return 0
 
 
+def _load_state(path: Path) -> dict:
+    """{"last_pushed": 最后推送的日期, "last_reminded": 最后提醒的日期}，都是 YYYY-MM-DD，可缺省。"""
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+        for k in ("last_pushed", "last_reminded"):
+            if state.get(k) is not None:
+                date.fromisoformat(state[k])
+        return state
+    except FileNotFoundError:
+        return {}
+    except (ValueError, TypeError, AttributeError) as e:
+        raise PushError(f"状态文件损坏：{path}（{e}）；确认后删除或修正它") from None
+
+
+def _save_state(path: Path, state: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def _site_days(cfg, fetch_json) -> list[str]:
+    try:
+        return [d["date"] for d in fetch_json(f"{cfg.site}/index.json").get("days", [])]
+    except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        raise PushError(f"读取站点索引失败：{e}") from None
+
+
+def _run(cfg, now: datetime, fetch_json, send, state_path: Path) -> int:
+    """周末、9 点前不发；把「上次推送之后到今天」（最多回看 7 天，第一次运行只算今天）站点上有的日期合并成一份摘要。
+    今天的数据还没生成：12 点前什么都不做；12 点后先提醒（每天一次），再推之前还没推的日期。
+    只有发送成功才写状态，失败时下一次运行会重试。"""
+    today = now.date()
+    if today.weekday() >= 5:
+        print(f"{today} 是周末，不推送")
+        return 0
+    if now.hour < PUSH_HOUR:
+        print(f"{PUSH_HOUR} 点之前不推送")
+        return 0
+    state = _load_state(state_path)
+    # 第一次运行（没有推送记录）只推当天
+    last = date.fromisoformat(state["last_pushed"]) if state.get("last_pushed") else today - timedelta(days=1)
+    if last >= today:
+        print(f"{today} 已经推送过")
+        return 0
+    start = max(last + timedelta(days=1), today - timedelta(days=LOOKBACK_DAYS - 1))
+    if start > last + timedelta(days=1):
+        print(f"上次推送是 {last}，最多回看 {LOOKBACK_DAYS} 天，从 {start} 开始")
+    available = set(_site_days(cfg, fetch_json))
+    want = [(start + timedelta(days=i)).isoformat() for i in range((today - start).days + 1)]
+    pending = [d for d in want if d in available]
+    if today.isoformat() not in available:
+        if now.hour < REMIND_HOUR:
+            print(f"今天（{today}）的数据还没生成，{REMIND_HOUR} 点前先不推送")
+            return 0
+        if state.get("last_reminded") != today.isoformat():
+            if _deliver([reminder_message(cfg, today.isoformat())], cfg, send) != 0:
+                return 1
+            state["last_reminded"] = today.isoformat()
+            _save_state(state_path, state)
+        if not pending:
+            print(f"今天（{today}）的数据还没生成，也没有其他待推送的日期")
+            return 0
+    code = _deliver(build_messages([_load_day(cfg, fetch_json, d) for d in pending], site=cfg.site,
+                                   fmt=cfg.fmt, per_cat=cfg.per_cat), cfg, send)
+    if code == 0:
+        state["last_pushed"] = pending[-1]
+        _save_state(state_path, state)
+    return code
+
+
 def main(argv=None, *, now=None, fetch_json=None, send=None, state_path=None, environ=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     now = (now or datetime.now(BJ)).astimezone(BJ)
     fetch_json = fetch_json or http_fetch_json
     send = send or seatalk.http_send
-    state_path = Path(state_path or Path(DEFAULT_STATE).expanduser())  # 票 04 的 run 使用
+    state_path = Path(state_path or Path(DEFAULT_STATE).expanduser())
     cmd, args = (argv[0], argv[1:]) if argv else ("", [])
     try:
         cfg = load_config(environ)
@@ -92,6 +165,8 @@ def main(argv=None, *, now=None, fetch_json=None, send=None, state_path=None, en
             return 0
         if cmd == "resend" and len(args) == 1:
             return _deliver(_digest(cfg, _load_day(cfg, fetch_json, _check_date(args[0]))), cfg, send)
+        if cmd == "run" and not args:
+            return _run(cfg, now, fetch_json, send, state_path)
         if cmd == "test" and not args:
             return _deliver([test_message(cfg, now)], cfg, send)
     except (PushError, ConfigError) as e:

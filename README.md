@@ -20,7 +20,7 @@
 ## 分支
 
 - `main`：代码
-- `data`：机器人维护的数据分支。`docs/` 由 GitHub Pages 发布（`index.json`、`feed/<日期>.json`、`day/<日期>.html`、`health.json`），`state/seen.tsv` 是去重记录
+- `data`：机器人维护的数据分支。`docs/` 由 GitHub Pages 发布（`index.json`、`feed/<日期>.json`、`day/<日期>.html`、`health.json`，以及推送消息里 📖 短链接 `m.html#<id>` 的跳转页 `m.html`），`state/seen.tsv` 是去重记录
 
 ## 需要在 GitHub 上手动开启的设置
 
