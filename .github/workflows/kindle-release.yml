@@ -1,0 +1,122 @@
+# Kindle 阅读器（kindle/，git subtree 引入的 koukanana/kindle-news-reader）编译发布。
+#
+# 只由 `kindle-v*` tag 触发：kindle/ 下的任何提交本身都不会跑这个工作流，
+# 反过来其他工作流也必须忽略 kindle/（见 kindle/README.md 顶部的 keed 约定）。
+# tag 推送事件使用 tag 所指 commit 里的工作流文件，所以可以在分支 commit 上打测试 tag 验证。
+name: kindle-release
+
+on:
+  push:
+    tags:
+      - 'kindle-v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kindle-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  ZIG_VERSION: 0.17.1
+  # https://ziglang.org/download/index.json 中 0.17.1 / x86_64-linux 的 shasum
+  ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+        working-directory: kindle
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 zig ${{ env.ZIG_VERSION }}
+        run: |
+          set -euo pipefail
+          url="https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/zig.tar.xz" "$url"
+          echo "${ZIG_SHA256}  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
+          command -v zip >/dev/null && command -v file >/dev/null || \
+            { sudo apt-get update -q && sudo apt-get install -yq zip file; }
+
+      - name: 宿主机测试（ASan/UBSan）
+        run: |
+          set -euo pipefail
+          # 高熵 ASLR 下 ASan 可能反复 DEADLYSIGNAL，按 ASan 官方建议降到 28
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          make test-san 2>&1 | tee "$RUNNER_TEMP/test-san.log"
+          # UBSan 默认只打印不退出，这里把 runtime error 当失败
+          if grep -n 'runtime error' "$RUNNER_TEMP/test-san.log"; then exit 1; fi
+          make clean
+
+      - name: 宿主机测试（make test）
+        run: make test
+
+      - name: 预览（make preview）
+        run: make preview
+
+      - name: 交叉编译（make kindle，arm-linux-musleabi 软浮点）
+        run: |
+          set -euo pipefail
+          zig version
+          make kindle
+          make probe
+          info=$(file build/newsreader-native)
+          echo "$info"
+          readelf -h build/newsreader-native | grep Flags
+          grep -q 'ARM, EABI5' <<<"$info"
+          grep -q 'statically linked' <<<"$info"
+          readelf -h build/newsreader-native | grep -q 'soft-float ABI'
+
+      - name: 打包（make package → zip）
+        id: pkg
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          make package
+          d=dist/newsreader-kindle
+          # 包里带上许可与第三方声明（fbink 为 GPL-3.0，随二进制分发需附许可）
+          cp LICENSE THIRD_PARTY_NOTICES.md VERSION "$d/newsreader/"
+          cp vendor/fbink/COPYING "$d/newsreader/COPYING.fbink"
+          ver="${TAG#kindle-}"
+          zipname="newsreader-kindle-${ver}.zip"
+          (cd "$d" && zip -qr -X "$GITHUB_WORKSPACE/$zipname" newsreader extensions documents)
+          (cd "$GITHUB_WORKSPACE" && sha256sum "$zipname" > "$zipname.sha256" && cat "$zipname.sha256")
+          unzip -l "$GITHUB_WORKSPACE/$zipname"
+          {
+            echo "zip=$zipname"
+            echo "file<<EOF_FILE"
+            file build/newsreader-native | sed 's#^build/##'
+            echo "EOF_FILE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 创建 Release 并上传
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          ZIP: ${{ steps.pkg.outputs.zip }}
+          FILEINFO: ${{ steps.pkg.outputs.file }}
+        run: |
+          set -euo pipefail
+          upstream=$(cat kindle/VERSION)
+          notes=$(printf '%s\n' \
+            "keed Kindle 阅读器（PW3，固件 5.16.2.1.1，软浮点 armel / cortex-a9）。" \
+            "" \
+            "- 上游 kindle-news-reader：v${upstream}" \
+            "- 工具链：zig ${ZIG_VERSION}，目标 arm-linux-musleabi（make kindle）" \
+            "- \`${FILEINFO}\`" \
+            "- sha256：\`$(cut -d' ' -f1 "$ZIP.sha256")\`" \
+            "" \
+            "安装：解压后把 newsreader/、extensions/newsreader/、documents/新闻.sh 拷到 Kindle USB 根目录（/mnt/us）。" \
+            "首次上机请按 kindle/PW3-BASELINE.md 先越狱、屏蔽 OTA。")
+          pre=()
+          case "$TAG" in *-*) pre=(--prerelease) ;; esac
+          gh release create "$TAG" "$ZIP" "$ZIP.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$TAG" --notes "$notes" "${pre[@]}"
