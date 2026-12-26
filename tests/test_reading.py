@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 import copy
+import os
 from email.utils import format_datetime
+from pathlib import Path
 from xml.sax.saxutils import escape
+
+import pytest
 
 from crawler.daily import run_daily
 from crawler.reading import handle_issue
@@ -135,8 +139,6 @@ def test_owner_issue_with_feed_fulltext_writes_article_reading_list_title_and_co
     assert "已抓取全文" in gh.comments[0][1]
 
 
-import pytest  # noqa: E402
-
 ENTRY = {"title": "Fuzzing the kernel network stack", "link": POST, "pub": bj(2026, 12, 27, 18, 30),
          "desc": "Three bugs found by fuzzing.", "content": LONG_HTML}
 
@@ -213,9 +215,6 @@ def test_article_not_in_recent_lists_gets_failure_comment_and_stays_out_of_readi
 
 
 # ---------------------------------------------------------------- 跨端样本（票 09 Kindle 回放测试直接使用）
-
-import os  # noqa: E402
-from pathlib import Path  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures" / "reading"
 FEED_CN = "https://sec-cn.example.com/rss.xml"
