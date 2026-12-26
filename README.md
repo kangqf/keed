@@ -8,9 +8,10 @@
 
 - `crawler/`：抓取端（Python 3.10+）。入口 `python -m crawler daily --data <data 分支检出目录>`
 - `config/keed.yml`：订阅源、排除规则、分类映射、关键词、highlight 等全部配置
-- `config/rss/*.opml`：订阅源合集的本地副本；`enabled: false` 的合集暂不抓取
+- `config/rss/*.opml`：订阅源合集的本地副本（CustomRSS 是自己的源，最先加载；其余 4 个由每周工作流从上游更新）
 - `.github/workflows/daily.yml`：每天北京时间 07:30 抓取（也可手动触发），结果提交到 `data` 分支
-- `tests/`：pytest
+- `.github/workflows/refresh-opml.yml`：每周一北京时间 09:00 从上游更新 OPML，有变化就开（或更新）`bot/refresh-opml` 分支的 PR；上游源数量少于 10 个时视为异常并跳过
+- `tests/`：pytest。`tests/fixtures/site/` 是跨端 JSON 样本（站点索引 + 周六/周日/周一三天列表），推送端和阅读器的测试直接使用；由 `tests/test_fixtures_contract.py` 生成并校验，抓取端输出格式有意变化后用 `KEED_UPDATE_FIXTURES=1 python -m pytest tests/test_fixtures_contract.py` 重新生成
 - `kindle/`：Kindle 阅读器，`git subtree --squash` 引入的 [koukanana/kindle-news-reader](https://github.com/koukanana/kindle-news-reader)。合入上游、发布（推送 `kindle-v*` tag → Release）、PW3 基线测试见 `kindle/README.md` 顶部的 keed 说明和 `kindle/PW3-BASELINE.md`。
 - `.github/workflows/kindle-release.yml`：推送 `kindle-v*` tag 时构建并发布 Kindle 包
 
@@ -20,6 +21,16 @@
 
 - `main`：代码
 - `data`：机器人维护的数据分支。`docs/` 由 GitHub Pages 发布（`index.json`、`feed/<日期>.json`、`day/<日期>.html`、`health.json`），`state/seen.tsv` 是去重记录
+
+## 需要在 GitHub 上手动开启的设置
+
+- **Settings → Pages**：Source 选 `Deploy from a branch`，分支 `data`，目录 `/docs`
+- **Settings → Actions → General → Workflow permissions**：勾选 **Allow GitHub Actions to create and approve pull requests**。每周 OPML 更新工作流用 `GITHUB_TOKEN` 执行 `gh pr create`，不勾选会报 403
+
+## 每日抓取的数据
+
+- `docs/health.json`：本次运行抓取失败的源和原因（HTTP 状态码、超时、`返回的是 HTML 页面` 表示源已失效或被 WAF 拦截等），定期据此清理 `exclude_feeds`
+- 降噪规则（排除分组/源/关键词、单源每天 10 篇上限）、分组映射、关键词分类规则、highlight 词都在 `config/keed.yml`
 
 ## 本地运行
 
