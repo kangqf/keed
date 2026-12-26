@@ -262,7 +262,10 @@ static int download_keed_article(App *a, const Item *item, Doc *doc, char **err)
     return rc;
 }
 
-/* keed: 打开精读全文：先读本地缓存（paras 直接成为段落，不经过 HTML 清洗），缓存没有或读坏了再请求 */
+static int keed_download_article_images(App *a, const char *id);
+
+/* keed: 打开精读全文：先读本地缓存（paras 直接成为段落，不经过 HTML 清洗），缓存没有或读坏了再请求；
+ * 现场下载的全文接着下载这篇的图片（单张失败不影响阅读，缺的图排成「[图]」），然后再进入阅读页 */
 static int load_keed_article(App *a, const Item *item, Doc *doc, char **err) {
     size_t len = 0;
     char *body = keed_cache_load_article(a->home, item->id, &len);
@@ -275,7 +278,12 @@ static int load_keed_article(App *a, const Item *item, Doc *doc, char **err) {
                 item->id ? item->id : "");
         free(cerr);
     }
-    return download_keed_article(a, item, doc, err);
+    int rc = download_keed_article(a, item, doc, err);
+    if (rc == 0) {
+        int fails = keed_download_article_images(a, item->id);
+        if (fails > 0) fprintf(stderr, "newsreader: 精读 %s 有 %d 张图片下载失败，显示 [图]\n", item->id, fails);
+    }
+    return rc;
 }
 
 /* keed: 票 14 下载一张精读图片：请求 <站点根>/a/<id>/<N>.png，是 PNG 且宽高和占位一致才写进缓存 */
@@ -293,6 +301,16 @@ static int download_keed_image(App *a, const char *id, const KeedImage *im) {
     if (rc != 0) fprintf(stderr, "newsreader: 精读图片不是 %dx%d 的 PNG 或写入失败，丢弃 %s\n", im->w, im->h, req.url);
     fetch_resp_free(&resp);
     return rc;
+}
+
+/* keed: 下载一篇缓存全文里缺的图片（打开时现场下载全文后用），返回失败张数 */
+static int keed_download_article_images(App *a, const char *id) {
+    KeedImage miss[KEED_IMAGE_MAX];
+    int nm = keed_cache_missing_images(a->home, id, miss, KEED_IMAGE_MAX);
+    int fails = 0;
+    for (int k = 0; k < nm; k++)
+        if (download_keed_image(a, id, &miss[k]) != 0) fails++;
+    return fails;
 }
 
 /* keed: 票 14 全文下载完以后，按列表顺序把各篇缓存全文里缺的图片补齐（progress 时显示「同步图片 i/M」）。

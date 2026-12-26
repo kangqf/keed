@@ -1843,6 +1843,36 @@ int main(int argc, char **argv) {
             CHECK(app.reader_page == 2, "翻到大图后面的文字页");
             pc.capture = 0;
             tap_u(&app, &pc, "keed_tall_back", 80, 30);
+
+            /* keed: 打开时全文不在缓存（例如同步时没下载成功）：现场下载全文，接着下载这篇的图片
+             * （单张失败不影响），再进入阅读页 */
+            {
+                char rp[700];
+                snprintf(rp, sizeof(rp), "%s/keed/a/" KEED_TALL_ID ".json", home);
+                int gone = remove(rp) == 0;
+                for (int n = 1; n <= 4; n++) {
+                    char *ip = keed_cache_image_path(home, KEED_TALL_ID, n);
+                    if (ip) remove(ip);
+                    free(ip);
+                }
+                snprintf(rp, sizeof(rp), "%s/keed/a/" KEED_TALL_ID, home);
+                gone = gone && rmdir(rp) == 0;
+                CHECK(app.screen == SCREEN_LIST && gone && !keed_cache_has_article(home, KEED_TALL_ID),
+                      "回到列表，删掉大图文章的全文和图片缓存");
+                int art_before = fake.n_keed_article;
+                fake.keed_img_log[0] = '\0';
+                tap_u(&app, &pc, "keed_tall_open_fresh", 300, row_center_y(&app, 3));
+                CHECK(app.screen == SCREEN_READER && app.rdoc.title &&
+                          strcmp(app.rdoc.title, "长截图：某云控制台越权") == 0 && fake.n_keed_article == art_before + 1,
+                      "全文不在缓存：打开时现场下载全文");
+                CHECK(strcmp(fake.keed_img_log,
+                             KEED_TALL_ID "/1," KEED_TALL_ID "/2," KEED_TALL_ID "/3," KEED_TALL_ID "/4,") == 0,
+                      "现场下载全文后接着下载这篇的 4 张图（第 2 张 404 也照样进入阅读页）");
+                CHECK(keed_cache_has_image(home, KEED_TALL_ID, 1) && reader_image_page(&app, 1, NULL) == 1 &&
+                          app.nrpages == 3,
+                      "下载到的图直接排进阅读页（大图仍单独占第 2 页）");
+                tap_u(&app, &pc, "keed_tall_fresh_back", 80, 30);
+            }
             tap_u(&app, &pc, "keed_tall_home", 80, 30);
 
             /* 大图文章从待读列表移除：全文和整个图片目录一起删 */
