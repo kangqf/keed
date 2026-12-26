@@ -156,3 +156,29 @@ def test_issue_not_opened_by_owner_or_without_read_prefix_is_ignored(env, login,
     assert not (data / "docs" / "a").exists()
     assert not (data / "docs" / "reading.json").exists()
     assert gh.titles == [] and gh.comments == []
+
+
+def test_closing_issue_removes_article_from_reading_list_but_keeps_fulltext_and_reopen_restores(env):
+    cfg, data, http, items = crawl(env, [ENTRY])
+    aid = items[0]["id"]
+    gh = FakeGitHub([issue(42, f"read: {aid}")])
+    docs = data / "docs"
+    handle_issue(data, cfg, 42, gh=gh, getter=http, now=bj(2026, 12, 28, 10, 5))
+    art_before = read_json(docs / "a" / f"{aid}.json")
+
+    gh.issues[42]["state"] = "closed"
+    handle_issue(data, cfg, 42, gh=gh, getter=FakeHTTP(), now=bj(2026, 12, 29, 9, 0))
+
+    assert read_json(docs / "reading.json") == {"v": 1, "updated": "2026-12-29 09:00", "items": []}
+    assert read_json(docs / "a" / f"{aid}.json") == art_before
+    assert "Fuzzing the kernel network stack" not in (docs / "reading.html").read_text(encoding="utf-8")
+
+    gh.issues[42]["state"] = "open"
+    # 重新打开时 feed 已经抓不到了，也要直接用保留的全文回到列表
+    handle_issue(data, cfg, 42, gh=gh, getter=FakeHTTP(), now=bj(2026, 12, 30, 9, 0))
+
+    reading = read_json(docs / "reading.json")
+    assert [(it["id"], it["issue"]) for it in reading["items"]] == [(aid, 42)]
+    assert read_json(docs / "a" / f"{aid}.json") == art_before
+    # 关闭和重新打开都不再改标题、不再发评论
+    assert len(gh.titles) == 1 and len(gh.comments) == 1
