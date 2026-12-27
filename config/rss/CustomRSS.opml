@@ -6,5 +6,6 @@
 <outline title="博客名" text="博客名" type="rss" xmlUrl="https://example.com/feed.xml" htmlUrl="https://example.com" />
 可选 keedCategory="<分类 id>" 固定分类（只能是「个人资讯」大类里的分类）。不受 config/pruned_feeds.txt 影响。
 -->
+<outline title="Kiritake Kumi ‘s Blog" text="Kiritake Kumi ‘s Blog" type="rss" xmlUrl="https://blog.yazawaniko.com/index.php/feed" keedIssue="4" />
 </body>
 </opml>

@@ -1,1 +1,15 @@
-{}
+{
+ "4": [
+  {
+   "op": "add_outline",
+   "file": "config/rss/CustomRSS.opml",
+   "attrs": {
+    "title": "Kiritake Kumi ‘s Blog",
+    "text": "Kiritake Kumi ‘s Blog",
+    "type": "rss",
+    "xmlUrl": "https://blog.yazawaniko.com/index.php/feed",
+    "keedIssue": "4"
+   }
+  }
+ ]
+}
