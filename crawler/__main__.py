@@ -3,7 +3,7 @@
     python -m crawler daily --data <data 分支检出目录>
     python -m crawler refresh-opml
     python -m crawler mark --data <dir> --issue <N> [--push]   # 精读：抓全文（--push：提交并推送 data 分支）
-    python -m crawler reading --data <dir> [--push]            # 重建 reading.json
+    python -m crawler reading --data <dir> [--push]            # 重建 reading.json / done.json
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def main(argv=None) -> int:
     m.add_argument("--data", required=True)
     m.add_argument("--issue", type=int, required=True)
     m.add_argument("--push", action="store_true", help="处理完提交并推送 data 分支（带重试）")
-    r = sub.add_parser("reading", help="重建 reading.json")
+    r = sub.add_parser("reading", help="重建 reading.json / done.json")
     r.add_argument("--data", required=True)
     r.add_argument("--push", action="store_true", help="重建后提交并推送 data 分支（带重试）")
     args = ap.parse_args(argv)

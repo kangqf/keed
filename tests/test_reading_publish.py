@@ -137,7 +137,7 @@ def test_reading_list_comes_from_api_and_branch_files_not_from_this_run(env, tmp
     a = remote.clone(tmp_path / "run-41")
 
     def close_42_elsewhere():
-        gh.issues[42]["state"] = "closed"
+        gh.close(42, "2026-12-29T00:30:00Z")
         c = remote.clone(tmp_path / "run-42-closed")
         handle_issue(c.dir, cfg, 42, gh=gh, getter=http, page_getter=FakeHTTP(), now=bj(2026, 12, 28, 10, 8), repo=c)
 
@@ -148,6 +148,8 @@ def test_reading_list_comes_from_api_and_branch_files_not_from_this_run(env, tmp
     restore(final, remote.head)
     assert [it["issue"] for it in read_json(final / "docs" / "reading.json")["items"]] == [41]
     assert (final / "docs" / "a" / f"{id2}.json").exists()   # 全文保留
+    # 已读列表和待读列表在同一次重建、同一个提交里生成：#42 出现在已读里
+    assert [(it["issue"], it["closed"]) for it in read_json(final / "docs" / "done.json")["items"]] == [(42, "12-29 08:30")]
 
 
 def test_gives_up_after_limited_retries_when_push_keeps_being_rejected(env, tmp_path):

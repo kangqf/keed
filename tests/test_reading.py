@@ -66,6 +66,20 @@ class FakeGitHub:
         return [copy.deepcopy(i) for n, i in sorted(self.issues.items(), reverse=True)
                 if i["state"] == "open" and i["user"]["login"] == creator and i["title"].startswith("read:")]
 
+    def list_closed_read_issues(self, creator: str) -> list[dict]:
+        """对应 GET /repos/{repo}/issues?state=closed&creator=<login>（分页取全），再排除 PR、按标题前缀 read: 筛选。
+        返回顺序和真实接口一样按创建时间倒序，不按关闭时间。"""
+        return [copy.deepcopy(i) for n, i in sorted(self.issues.items(), reverse=True)
+                if i["state"] == "closed" and i["user"]["login"] == creator and i["title"].startswith("read:")]
+
+    def close(self, number: int, at: str) -> None:
+        """在手机上关闭 issue：GitHub 把 state 改成 closed 并记下 closed_at。"""
+        self.issues[number].update(state="closed", closed_at=at)
+
+    def reopen(self, number: int) -> None:
+        """重新打开：state 回到 open，closed_at 清空（GitHub 返回 null）。"""
+        self.issues[number].update(state="open", closed_at=None)
+
     def set_title(self, number: int, title: str) -> None:
         self.titles.append((number, title))
         self.issues[number]["title"] = title
@@ -75,9 +89,10 @@ class FakeGitHub:
 
 
 def issue(number: int, title: str, login: str = OWNER, state: str = "open",
-          created_at: str = "2026-12-28T02:02:00Z", body: str = "") -> dict:
+          created_at: str = "2026-12-28T02:02:00Z", body: str = "", closed_at: str | None = None) -> dict:
     return {"number": number, "title": title, "body": body, "state": state,
-            "user": {"login": login}, "created_at": created_at, "labels": [{"name": "read"}]}
+            "user": {"login": login}, "created_at": created_at, "closed_at": closed_at,
+            "labels": [{"name": "read"}]}
 
 
 def crawl(env, entries: list[dict]):
@@ -168,14 +183,16 @@ def test_closing_issue_removes_article_from_reading_list_but_keeps_fulltext_and_
     handle_issue(data, cfg, 42, gh=gh, getter=http, now=bj(2026, 12, 28, 10, 5))
     art_before = read_json(docs / "a" / f"{aid}.json")
 
-    gh.issues[42]["state"] = "closed"
+    gh.close(42, "2026-12-29T00:30:00Z")
     handle_issue(data, cfg, 42, gh=gh, getter=FakeHTTP(), now=bj(2026, 12, 29, 9, 0))
 
     assert read_json(docs / "reading.json") == {"v": 1, "updated": "2026-12-29 09:00", "items": []}
     assert read_json(docs / "a" / f"{aid}.json") == art_before
-    assert "Fuzzing the kernel network stack" not in (docs / "reading.html").read_text(encoding="utf-8")
+    page = (docs / "reading.html").read_text(encoding="utf-8")
+    todo, done = page.split('<section id="done">', 1)
+    assert "Fuzzing the kernel network stack" not in todo and "Fuzzing the kernel network stack" in done
 
-    gh.issues[42]["state"] = "open"
+    gh.reopen(42)
     # 重新打开时 feed 已经抓不到了，也要直接用保留的全文回到列表
     handle_issue(data, cfg, 42, gh=gh, getter=FakeHTTP(), now=bj(2026, 12, 30, 9, 0))
 
@@ -252,6 +269,23 @@ WX_HTML = (
 )
 
 
+# 已读列表样本（票 15）：两篇已经读完、issue 已关闭的文章，其中公众号那篇带一张图
+WX_IMG_3 = "https://mmbiz.qpic.cn/mmbiz_png/keedFixture03/640?wx_fmt=png"
+WX_DONE_HTML = (
+    "<section><p>某品牌家用路由器的固件里藏着一个调试后门，监听在 LAN 口的非常用端口上，用固定口令即可拿到 root shell。"
+    + "厂商在新固件里删除了这个服务，但没有发布任何安全公告。" * 20 + "</p>"
+    "<h2>固件解包</h2>"
+    f'<p><img src="data:image/svg+xml,%3Csvg%3E%3C/svg%3E" data-src="{WX_IMG_3}"></p>'
+    "<p>用 binwalk 解出 squashfs 后，在启动脚本里能看到这个调试服务。</p></section>"
+)
+CN_DONE_HTML = (
+    "<p>本文整理了近期几起供应链投毒事件的共同特征，并给出在 CI 里检测可疑依赖的思路。"
+    + "攻击者往往先抢注与热门包名相近的名字，再在安装脚本里下载第二阶段载荷。" * 15 + "</p>"
+    "<h3>检测思路</h3>"
+    "<ul><li>锁定依赖版本并校验哈希</li><li>在隔离环境里执行安装脚本并记录网络请求</li></ul>"
+)
+
+
 def _png_pixels(b: bytes):
     from PIL import Image
     import io
@@ -275,15 +309,22 @@ def test_cross_end_samples_match_committed_fixtures(env):
         FEED_CN: rss_full("安全客博客", [
             {"title": "某 OA 前台反序列化漏洞分析", "link": "https://sec-cn.example.com/post/1024?utm_source=rss",
              "pub": bj(2026, 12, 27, 21, 15), "desc": "本文复现了某 OA 系统的前台反序列化漏洞。", "content": CN_HTML},
+            {"title": "供应链投毒事件的共同特征与检测", "link": "https://sec-cn.example.com/post/1019",
+             "pub": bj(2026, 12, 27, 10, 0), "desc": "整理近期供应链投毒事件的共同特征。", "content": CN_DONE_HTML},
         ]),
         FEED_WX: rss_full("某安全公众号", [
             {"title": "某 CMS 前台 SQL 注入：从补丁对比到利用", "link": "https://mp.weixin.qq.com/s/KeedFixtureImg02",
              "pub": bj(2026, 12, 27, 22, 40), "desc": "从补丁对比入手定位某 CMS 前台 SQL 注入。", "content": WX_HTML},
+            {"title": "某家用路由器固件调试后门分析", "link": "https://mp.weixin.qq.com/s/KeedFixtureDone01",
+             "pub": bj(2026, 12, 27, 9, 20), "desc": "固件里的调试服务用固定口令即可拿到 root shell。",
+             "content": WX_DONE_HTML},
         ]),
     })
     run_daily(data, cfg, getter=http, now=bj(2026, 12, 28, 7, 30))
     items = {it["title"]: it["id"] for it in read_json(data / "docs" / "feed" / "2026-12-28.json")["items"]}
     gh = FakeGitHub([
+        issue(39, f"read: {items['某家用路由器固件调试后门分析']}", created_at="2026-12-27T12:00:00Z"),
+        issue(40, f"read: {items['供应链投毒事件的共同特征与检测']}", created_at="2026-12-27T13:05:00Z"),
         issue(41, f"read: {items['Fuzzing the kernel network stack']}", created_at="2026-12-28T01:10:00Z"),
         issue(42, f"read: {items['某 OA 前台反序列化漏洞分析']}", created_at="2026-12-28T02:02:00Z"),
         issue(43, f"read: {items['Weekly security news roundup']}", created_at="2026-12-28T03:30:00Z"),
@@ -294,13 +335,20 @@ def test_cross_end_samples_match_committed_fixtures(env):
     # 公众号文章的两张图：1600x900 的 PNG（缩到 1000 宽；不用 JPEG，免得不同 libjpeg 解码出的像素不同）和两帧 GIF（只取第一帧）；
     # 两张之间的 WX_IMG_FAIL 和另外两篇里的图下载失败（404）
     images = FakeImages({WX_IMG_1: ("image/png", make_image(1600, 900)),
-                         WX_IMG_2: ("image/gif", make_image(480, 320, fmt="GIF", frames=2))})
+                         WX_IMG_2: ("image/gif", make_image(480, 320, fmt="GIF", frames=2)),
+                         WX_IMG_3: ("image/png", make_image(640, 360))})
+    # 39、40 先抓到全文再关闭（读完）：进已读列表，按关闭时间新→旧，40 在前
+    for n in (39, 40):
+        handle_issue(data, cfg, n, gh=gh, getter=http, page_getter=pages, image_getter=images,
+                     now=bj(2026, 12, 28, 11, 40))
+    gh.close(39, "2026-12-28T01:20:00Z")
+    gh.close(40, "2026-12-28T02:45:00Z")
     for n in (41, 42, 43, 44):
         handle_issue(data, cfg, n, gh=gh, getter=http, page_getter=pages, image_getter=images,
                      now=bj(2026, 12, 28, 11, 40))
 
     docs = data / "docs"
-    produced = {"reading.json": (docs / "reading.json").read_bytes()}
+    produced = {"reading.json": (docs / "reading.json").read_bytes(), "done.json": (docs / "done.json").read_bytes()}
     for p in sorted((docs / "a").rglob("*")):
         if p.is_file():
             produced[p.relative_to(docs).as_posix()] = p.read_bytes()
@@ -322,6 +370,13 @@ def test_cross_end_samples_match_committed_fixtures(env):
 
     # 待读列表：新标记的在前
     assert [it["issue"] for it in read_json(docs / "reading.json")["items"]] == [44, 43, 42, 41]
+    # 已读列表：关闭时间新→旧；带图的那篇（39）的全文和 PNG 都在样本里
+    done = read_json(FIXTURES / "done.json")
+    assert [(it["issue"], it["marked"], it["closed"]) for it in done["items"]] == [
+        (40, "12-27 21:05", "12-28 10:45"), (39, "12-27 20:00", "12-28 09:20")]
+    wx_done = read_json(FIXTURES / "a" / f"{done['items'][1]['id']}.json")
+    assert wx_done["images"] == [{"n": 1, "w": 640, "h": 360}]
+    assert f"a/{wx_done['id']}/1.png" in committed
     # 带图的那篇：占位、images 字段、PNG 文件三者一致
     wx = read_json(FIXTURES / "a" / f"{items['某 CMS 前台 SQL 注入：从补丁对比到利用']}.json")
     # 两张之间那张下载失败：写 [图]、不占编号，后面那张仍是 2

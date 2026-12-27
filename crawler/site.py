@@ -112,6 +112,7 @@ h1{font-size:22px;margin:8px 0 4px}h2{font-size:17px;margin:24px 0 6px;padding-b
 .sub{color:var(--sub);font-size:13px}ul{list-style:none;padding:0;margin:0}
 li{padding:6px 0;border-bottom:1px dashed var(--line)}li .m{color:var(--sub);font-size:12px}
 .mark{margin-left:6px;font-size:13px}nav a{margin-right:10px}
+.tabs{margin:12px 0 0;font-size:15px}
 """
 
 
@@ -160,7 +161,7 @@ def _write_index_html(docs: Path, idx: dict) -> None:
         for d in idx["days"]
     )
     body = (f"<h1>keed 安全资讯</h1><div class=\"sub\">更新于 {html.escape(idx['updated'])} · "
-            f'<a href="reading.html">精读列表</a> · <a href="health.html">抓取健康</a> · '
+            f'<a href="reading.html">精读</a> · <a href="health.html">抓取健康</a> · '
             f'<a href="https://github.com/{idx["repo"]}">GitHub</a></div>'
             f"<ul>{rows}</ul>")
     (docs / "index.html").write_text(html_page("keed 安全资讯", body), encoding="utf-8")

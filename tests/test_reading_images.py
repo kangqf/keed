@@ -316,10 +316,10 @@ def test_reopening_issue_keeps_existing_images_without_downloading_again(env):
     saved = (docs / "a" / aid / "1.png").read_bytes()
     cfg, data = env[0], docs.parent
 
-    gh.issues[42]["state"] = "closed"
+    gh.close(42, "2026-12-29T00:30:00Z")
     handle_issue(data, cfg, 42, gh=gh, getter=FakeHTTP(), page_getter=FakeHTTP(), image_getter=FakeImages(),
                  now=bj(2026, 12, 29, 9, 0))
-    gh.issues[42]["state"] = "open"
+    gh.reopen(42)
     again = FakeImages()
     handle_issue(data, cfg, 42, gh=gh, getter=FakeHTTP(), page_getter=FakeHTTP(), image_getter=again,
                  now=bj(2026, 12, 30, 9, 0))
