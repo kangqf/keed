@@ -11,6 +11,7 @@ from .enrich import enrich
 from .fetch import FeedResult, Getter, fetch_all, http_get
 from .site import load_json, prune, write_day, write_day_html, write_health, write_index
 from .sources import load_feeds
+from .sources_page import write_sources
 from .state import Seen
 from .util import clip, fmt_time, make_id, norm_title, now_local, tz
 
@@ -120,7 +121,8 @@ def run_daily(data_dir: Path, cfg: dict, getter: Getter = http_get, now=None) ->
         "failed": sorted(({"url": r.feed.url, "title": r.feed.title, "error": r.error} for r in failed),
                          key=lambda x: x["url"]),
     }
-    write_health(docs, health)
+    write_health(docs, health, cfg.get("repo", ""))
+    write_sources(docs, cfg, results, now.date(), updated)
     by_cat: dict[str, int] = {}
     for it in items:
         by_cat[it["category"]] = by_cat.get(it["category"], 0) + 1

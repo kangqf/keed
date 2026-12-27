@@ -29,6 +29,30 @@ def mark_url(repo: str, item_id: str, title: str = "") -> str:
     return f"https://github.com/{repo}/issues/new?labels=read&title=" + quote(mark_title(item_id, title), safe="")
 
 
+FEED_LABEL = "feed"   # 订阅源命令 issue 的标签（票 17）
+
+
+def feed_issue_base(repo: str) -> str:
+    """订阅源命令新建 issue 链接的前缀，后面接 URL 编码后的标题。sources.html 的脚本也用它（加 encodeURIComponent）。"""
+    return f"https://github.com/{repo}/issues/new?labels={FEED_LABEL}&title="
+
+
+def feed_add_url(repo: str, url: str, category: str = "") -> str:
+    """添加订阅源：`feed+: <url> [分类id]`（票 17 的命令格式）。"""
+    title = f"feed+: {url.strip()} {category.strip()}".rstrip()
+    return feed_issue_base(repo) + quote(title, safe="")
+
+
+def feed_block_url(repo: str, url: str) -> str:
+    """屏蔽订阅源：`feed-: <url>`。"""
+    return feed_issue_base(repo) + quote(f"feed-: {url.strip()}", safe="")
+
+
+def group_block_url(repo: str, collection: str, group: str) -> str:
+    """屏蔽 OPML 分组：`group-: <合集名>/<分组名>`。"""
+    return feed_issue_base(repo) + quote(f"group-: {collection}/{group}", safe="")
+
+
 def dump_json(path: Path, obj) -> None:
     """紧凑 JSON 原子写入（先写 .tmp 再替换）。站点和精读输出共用。"""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -111,7 +135,7 @@ a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
 h1{font-size:22px;margin:8px 0 4px}h2{font-size:17px;margin:24px 0 6px;padding-bottom:4px;border-bottom:1px solid var(--line)}
 .sub{color:var(--sub);font-size:13px}ul{list-style:none;padding:0;margin:0}
 li{padding:6px 0;border-bottom:1px dashed var(--line)}li .m{color:var(--sub);font-size:12px}
-.mark{margin-left:6px;font-size:13px}nav a{margin-right:10px}
+.mark{margin-left:6px;font-size:13px}.block{margin-left:6px;opacity:.6}nav a{margin-right:10px}
 .tabs{margin:12px 0 0;font-size:15px}
 """
 
@@ -142,12 +166,15 @@ def write_day_html(docs: Path, day_obj: dict, cfg: dict) -> None:
         parts.append(f'<h2 id="{c["id"]}">{html.escape(c["name"])} <span class="sub">({len(items)})</span></h2><ul>')
         for it in items:
             fire = "🔥 " if it.get("hot") else ""
-            meta = " · ".join(x for x in (it.get("source", ""), it.get("time", "")) if x)
+            meta = html.escape(" · ".join(x for x in (it.get("source", ""), it.get("time", "")) if x))
+            if it.get("feed"):
+                meta += (f'<a class="block" href="{html.escape(feed_block_url(repo, it["feed"]))}" target="_blank" '
+                         f'title="屏蔽这个源（打开 GitHub 新建 feed- issue）">🚫</a>')
             parts.append(
                 f'<li>{fire}<a href="{html.escape(it["url"])}" target="_blank" rel="noopener">'
                 f'{html.escape(it["title"])}</a>'
                 f'<a class="mark" href="{html.escape(mark_url(repo, it["id"], it["title"]))}" target="_blank" title="标记精读">📖</a>'
-                f'<div class="m">{html.escape(meta)}</div></li>'
+                f'<div class="m">{meta}</div></li>'
             )
         parts.append("</ul>")
     path = docs / "day" / f"{day_obj['date']}.html"
@@ -161,19 +188,22 @@ def _write_index_html(docs: Path, idx: dict) -> None:
         for d in idx["days"]
     )
     body = (f"<h1>keed 安全资讯</h1><div class=\"sub\">更新于 {html.escape(idx['updated'])} · "
-            f'<a href="reading.html">精读</a> · <a href="health.html">抓取健康</a> · '
+            f'<a href="reading.html">精读</a> · <a href="sources.html">订阅源</a> · <a href="health.html">抓取健康</a> · '
             f'<a href="https://github.com/{idx["repo"]}">GitHub</a></div>'
             f"<ul>{rows}</ul>")
     (docs / "index.html").write_text(html_page("keed 安全资讯", body), encoding="utf-8")
 
 
-def write_health(docs: Path, health: dict) -> None:
-    """docs/health.json + docs/health.html：本次运行的成功/失败源数和失败源列表（URL、标题、错误）。"""
+def write_health(docs: Path, health: dict, repo: str = "") -> None:
+    """docs/health.json + docs/health.html：本次运行的成功/失败源数和失败源列表（URL、标题、错误）。
+    每个失败源旁边有「移除」链接（新建 `feed-: <url>` issue）。"""
     docs.mkdir(parents=True, exist_ok=True)
     (docs / "health.json").write_text(json.dumps(health, ensure_ascii=False, indent=1), encoding="utf-8")
     failed = health["failed"]
     rows = "".join(
         f'<li><a href="{html.escape(f["url"])}" target="_blank" rel="noopener">{html.escape(f["url"])}</a>'
+        f' <a class="mark" href="{html.escape(feed_block_url(repo, f["url"]))}" target="_blank" '
+        f'title="屏蔽这个源（打开 GitHub 新建 feed- issue）">移除</a>'
         f'<div class="m">{html.escape(f.get("title") or "")}</div>'
         f'<div class="m">{html.escape(f.get("error") or "")}</div></li>'
         for f in failed

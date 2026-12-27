@@ -324,8 +324,10 @@ def _mark(data_dir: Path, cfg: dict, iss: dict, gh, getter: Getter, page_getter:
     if meta["title"] and paras[0] == f"■ {meta['title']}":  # 正文开头重复的大标题
         paras = paras[1:] or paras
     paras, images, img_report = _save_images(paras, docs / "a" / aid, meta["url"], cfg, image_getter)
-    art = {"v": SCHEMA_VERSION, "id": aid, **{k: meta[k] for k in ("title", "source", "time", "url", "abstract")},
-           "paras": paras}
+    art = {"v": SCHEMA_VERSION, "id": aid, **{k: meta[k] for k in ("title", "source", "time", "url", "abstract")}}
+    if item and item.get("feed"):   # 来源 feed（订阅源页统计精读次数用；只靠 issue 正文地址抓到的文章没有）
+        art["feed"] = item["feed"]
+    art["paras"] = paras
     if images:
         art["images"] = images
     art_path.parent.mkdir(parents=True, exist_ok=True)
