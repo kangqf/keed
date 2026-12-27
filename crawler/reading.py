@@ -1,9 +1,9 @@
-"""精读处理：issue → 全文 JSON（docs/a/<id>.json）→ 待读列表（docs/reading.json / reading.html）。
+"""精读处理：issue → 全文 JSON（docs/a/<id>.json）→ 待读 / 已读列表（docs/reading.json、done.json / reading.html）。
 
 入口：
     handle_issue(data_dir, cfg, number, gh=..., getter=..., page_getter=..., repo=...)
         # issues 事件（opened / closed / reopened）或手动重试；repo 不为空时推送 data 分支（publish）
-    rebuild_reading(data_dir, cfg, gh=...)                    # 只重建待读列表（workflow_dispatch）
+    rebuild_reading(data_dir, cfg, gh=...)                    # 只重建待读 / 已读列表（workflow_dispatch）
 
 只处理 owner 创建、标题以 `read:` 开头的 issue（工作流 if 条件里也检查一次）。
 全文来源：文章所在 feed 自带的 content:encoded（纯文本超过 500 字才用）→ issue 正文里补的地址 →
@@ -73,11 +73,19 @@ class GitHubClient:
 
     def list_open_read_issues(self, creator: str) -> list[dict]:
         """creator 创建的、打开的、标题以 read: 开头的 issue（不含 PR），按创建时间倒序。"""
+        return self._list_read_issues("open", creator)
+
+    def list_closed_read_issues(self, creator: str) -> list[dict]:
+        """creator 创建的、已关闭的、标题以 read: 开头的 issue（不含 PR），按创建时间倒序（不是关闭时间）。"""
+        return self._list_read_issues("closed", creator)
+
+    def _list_read_issues(self, state: str, creator: str) -> list[dict]:
+        """GET /repos/{repo}/issues?state=..&creator=..，每页 100 条翻到最后一页；接口会混入 PR，这里排除。"""
         out: list[dict] = []
         page = 1
         while True:
             batch = self._req("GET", "/issues", params={
-                "state": "open", "creator": creator, "per_page": 100, "page": page,
+                "state": state, "creator": creator, "per_page": 100, "page": page,
                 "sort": "created", "direction": "desc",
             }).json()
             for it in batch:
@@ -138,7 +146,7 @@ def publish(data_dir: Path, cfg: dict, gh, repo, message: str, now=None, attempt
 
     精读运行按 issue 各自一个并发组，可能和别的精读运行、每日抓取同时写 data 分支。每次尝试：
     拉取并 rebase 到远端最新版本 → 在 rebase 后的内容上，用 GitHub API 的打开 issue 和分支上现有的全文文件
-    重新生成 reading.json / reading.html → 提交 → 推送；远端在这期间又前进了就重来，最多 attempts 次。
+    重新生成 reading.json / done.json / reading.html → 提交 → 推送；远端在这期间又前进了就重来，最多 attempts 次。
     待读列表永远不取本次运行的局部结果，所以无论运行之间怎样交错，最后一次成功推送的列表都是完整的。
     """
     repo.save(message)
@@ -182,7 +190,7 @@ class GitRepo:
             # 之前的尝试留下了多个本地提交：压成一个再 rebase
             self._git("reset", "-q", "--soft", base)
             self._git("commit", "-q", "-m", self._msg)
-        # -X theirs：rebase 里 theirs 指正在重放的本地提交。只可能在 reading.json / reading.html 上冲突，
+        # -X theirs：rebase 里 theirs 指正在重放的本地提交。只可能在 reading.json / done.json / reading.html 上冲突，
         # 反正马上会在 rebase 后的内容上重新生成，所以取哪一边都无所谓，只要不中断。
         r = self._git("rebase", "-q", "-X", "theirs", upstream, check=False)
         if r.returncode != 0:
@@ -200,31 +208,50 @@ class GitRepo:
 
 
 def rebuild_reading(data_dir: Path, cfg: dict, gh=None, now=None) -> dict:
+    """重建待读列表 reading.json、已读列表 done.json 和精读网页 reading.html（三者总是一起生成）。
+    待读 = 打开的 read issue；已读 = 已关闭的 read issue，按关闭时间从新到旧。两者都只收全文文件已存在的，
+    同一篇只出现一次：有打开的 issue 就算待读，否则取最近关闭的那个 issue 算已读。返回待读列表。"""
     docs = Path(data_dir) / "docs"
     gh = gh or GitHubClient.from_env(cfg["repo"])
     now = now or now_local(cfg["timezone_offset"])
     off = cfg["timezone_offset"]
     owner = cfg.get("owner", "")
-    items = []
+    updated = now.strftime("%Y-%m-%d %H:%M")
+
+    def entry(iss: dict, aid: str, art: dict) -> dict:
+        return {"id": aid, "title": art.get("title", ""), "source": art.get("source", ""),
+                "time": art.get("time", ""), "url": art.get("url", ""),
+                "issue": int(iss["number"]), "marked": _fmt_iso(iss.get("created_at") or "", off)}
+
     seen: set[str] = set()
-    issues = [i for i in gh.list_open_read_issues(owner) if i.get("state") == "open" and is_read_issue(i, owner)]
-    for iss in sorted(issues, key=lambda i: -int(i["number"])):
-        aid = parse_issue_id(iss.get("title", ""))
-        if not aid or aid in seen:
-            continue
-        art = load_json(docs / "a" / f"{aid}.json")
-        if not art:  # 还没有全文（抓取失败等），不进待读列表
-            continue
-        seen.add(aid)
-        items.append({
-            "id": aid, "title": art.get("title", ""), "source": art.get("source", ""),
-            "time": art.get("time", ""), "url": art.get("url", ""),
-            "issue": int(iss["number"]), "marked": _fmt_iso(iss.get("created_at", ""), off),
-        })
-    obj = {"v": SCHEMA_VERSION, "updated": now.strftime("%Y-%m-%d %H:%M"), "items": items}
+
+    def collect(issues: list[dict]) -> list[tuple[dict, str, dict]]:
+        out = []
+        for iss in issues:
+            aid = parse_issue_id(iss.get("title", ""))
+            if not aid or aid in seen:
+                continue
+            art = load_json(docs / "a" / f"{aid}.json")
+            if not art:  # 还没有全文（抓取失败等），不进列表
+                continue
+            seen.add(aid)
+            out.append((iss, aid, art))
+        return out
+
+    opened = [i for i in gh.list_open_read_issues(owner) if i.get("state") == "open" and is_read_issue(i, owner)]
+    items = [entry(*x) for x in collect(sorted(opened, key=lambda i: -int(i["number"])))]
+    closed = [i for i in gh.list_closed_read_issues(owner) if i.get("state") == "closed" and is_read_issue(i, owner)]
+    # 关闭时间新→旧（ISO 8601 UTC 字符串可以直接比较）；同一时间按编号大的在前
+    closed.sort(key=lambda i: (i.get("closed_at") or "", int(i["number"])), reverse=True)
+    done = [{**entry(iss, aid, art), "closed": _fmt_iso(iss.get("closed_at") or "", off)}
+            for iss, aid, art in collect(closed)]
+
+    obj = {"v": SCHEMA_VERSION, "updated": updated, "items": items}
+    done_obj = {"v": SCHEMA_VERSION, "updated": updated, "items": done}
     dump_json(docs / "reading.json", obj)
-    _write_reading_html(docs, obj, cfg)
-    print(f"[+] reading.json：{len(items)} 篇待读")
+    dump_json(docs / "done.json", done_obj)
+    _write_reading_html(docs, obj, done_obj, cfg)
+    print(f"[+] reading.json：{len(items)} 篇待读；done.json：{len(done)} 篇已读")
     return obj
 
 
@@ -308,7 +335,7 @@ def _mark(data_dir: Path, cfg: dict, iss: dict, gh, getter: Getter, page_getter:
     gh.comment(number, f"✅ 已抓取全文（来源：{how}，{len(paras)} 段）。\n\n"
                        f"- {_images_line(images, img_report)}\n"
                        f"- 全文：{site}/a/{aid}.json\n- 待读列表：{site}/reading.html\n\n"
-                       "关闭这个 issue 即视为读完，文章会从待读列表移除（全文保留）。")
+                       "关闭这个 issue 即视为读完，文章会从待读移到已读（全文保留）。")
 
 
 WECHAT_REFERER = "https://mp.weixin.qq.com/"
@@ -525,27 +552,39 @@ def _paras_html(paras: list[str], aid: str = "") -> str:
     return "".join(out)
 
 
-def _write_reading_html(docs: Path, obj: dict, cfg: dict) -> None:
+def _reading_li(docs: Path, it: dict, repo: str, extra: str = "") -> str:
+    art = load_json(docs / "a" / f"{it['id']}.json", {}) or {}
+    meta = " · ".join(x for x in (it["source"], it["time"], f"标记于 {it['marked']}", extra) if x)
+    issue_url = f"https://github.com/{repo}/issues/{it['issue']}"
+    return (
+        f'<li><a href="{html.escape(it["url"])}" target="_blank" rel="noopener">{html.escape(it["title"])}</a>'
+        f'<div class="m">{html.escape(meta)} · <a href="{html.escape(issue_url)}">#{it["issue"]}</a> · '
+        f'<a href="a/{it["id"]}.json">全文 JSON</a></div>'
+        f'<details><summary class="sub">阅读全文</summary>{_paras_html(art.get("paras", []), it["id"])}</details></li>'
+    )
+
+
+def _write_reading_html(docs: Path, obj: dict, done_obj: dict, cfg: dict) -> None:
+    """精读页：「待读 / 已读」两栏（两个 section，顶部是跳到各栏的标签）。已读栏多显示关闭时间。"""
     repo = cfg.get("repo", "")
+    todo, done = obj["items"], done_obj["items"]
     parts = [
         '<nav class="sub"><a href="index.html">← 首页</a></nav>',
         "<h1>keed · 精读</h1>",
-        f'<div class="sub">{len(obj["items"])} 篇待读 · 更新于 {html.escape(obj["updated"])} · '
-        "关闭对应 issue 即视为读完</div>",
+        f'<div class="sub">更新于 {html.escape(obj["updated"])} · 关闭对应 issue 即视为读完，'
+        "重新打开即回到待读</div>",
+        f'<nav class="tabs"><a href="#todo">待读 ({len(todo)})</a><a href="#done">已读 ({len(done)})</a></nav>',
+        '<section id="todo">',
+        f'<h2>待读 <span class="sub">({len(todo)})</span></h2>',
     ]
-    if not obj["items"]:
-        parts.append('<p class="sub">暂无待读文章。</p>')
+    if todo:
+        parts.append("<ul>" + "".join(_reading_li(docs, it, repo) for it in todo) + "</ul>")
     else:
-        parts.append("<ul>")
-        for it in obj["items"]:
-            art = load_json(docs / "a" / f"{it['id']}.json", {}) or {}
-            meta = " · ".join(x for x in (it["source"], it["time"], f"标记于 {it['marked']}") if x)
-            issue_url = f"https://github.com/{repo}/issues/{it['issue']}"
-            parts.append(
-                f'<li><a href="{html.escape(it["url"])}" target="_blank" rel="noopener">{html.escape(it["title"])}</a>'
-                f'<div class="m">{html.escape(meta)} · <a href="{html.escape(issue_url)}">#{it["issue"]}</a> · '
-                f'<a href="a/{it["id"]}.json">全文 JSON</a></div>'
-                f'<details><summary class="sub">阅读全文</summary>{_paras_html(art.get("paras", []), it["id"])}</details></li>'
-            )
-        parts.append("</ul>")
+        parts.append('<p class="sub">暂无待读文章。</p>')
+    parts += ["</section>", '<section id="done">', f'<h2>已读 <span class="sub">({len(done)})</span></h2>']
+    if done:
+        parts.append("<ul>" + "".join(_reading_li(docs, it, repo, f"关闭于 {it['closed']}") for it in done) + "</ul>")
+    else:
+        parts.append('<p class="sub">还没有读完的文章。</p>')
+    parts.append("</section>")
     (docs / "reading.html").write_text(html_page("keed · 精读", "".join(parts)), encoding="utf-8")
