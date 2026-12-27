@@ -50,7 +50,7 @@ enum {
     ACT_OPEN_OFFLINE,     /* arg: index in offline list */
     ACT_OFFLINE_ALL,
     ACT_OPEN_KEED,        /* keed: 书架最上方「keed · 精读」卡片：拉取待读列表 */
-    ACT_KEED_TAB,         /* keed: 票 16 精读列表「待读 / 已读」标签，arg: 0 待读，1 已读 */
+    ACT_KEED_TAB,         /* keed: 票 16 精读列表「待读 / 已读」标签，arg: KeedTab */
     ACT_QUIT
 };
 
@@ -94,6 +94,21 @@ typedef struct {
     void *ctx;
 } DisplayHooks;
 
+
+/* keed: 票 16 精读列表的两个标签，同时用作按标签存放的数组下标 */
+typedef enum {
+    KEED_TAB_TODO = 0, /* 待读 */
+    KEED_TAB_DONE = 1, /* 已读 */
+    KEED_TAB_N
+} KeedTab;
+
+/* keed: 票 16 已读列表在最近一次同步里的状态 */
+typedef enum {
+    KEED_DONE_FRESH = 0,       /* 拿到最新 */
+    KEED_DONE_CACHED = 1,      /* 拉取失败（或版本不兼容），显示缓存 */
+    KEED_DONE_UNAVAILABLE = 2  /* 拉取失败且没有缓存 */
+} KeedDoneState;
+
 typedef struct App {
     Canvas canvas;
     Ui ui;
@@ -124,13 +139,12 @@ typedef struct App {
     OfflineList offline;
     int offline_loaded;
 
-    int keed_count; /* keed: 最近一次拉到的待读篇数，-1 表示本次运行还没同步过 */
     /* keed: 票 16「待读 / 已读」标签。精读列表页里 items 是当前标签的列表，keed_other 是另一个标签的 */
-    int keed_done_count;  /* 已读篇数，-1 表示不可用（没同步过 / 拉取失败且没有缓存） */
-    int keed_tab;         /* 0 待读，1 已读；进入列表时默认 0 */
+    int keed_counts[KEED_TAB_N];  /* 按标签下标的篇数（同步结果或启动时读的缓存），-1 表示未知 */
+    KeedTab keed_tab;             /* 进入列表时默认 KEED_TAB_TODO */
     ItemList keed_other;
-    int keed_done_state;  /* 0 最新；1 拉取失败、显示缓存；2 拉取失败且没有缓存 */
-    char *keed_done_msg;  /* state 1：切到已读标签时的提示；state 2：已读空列表处的提示 */
+    KeedDoneState keed_done_state;
+    char *keed_done_msg;  /* KEED_DONE_CACHED：切到已读标签时的提示；KEED_DONE_UNAVAILABLE：已读空列表处的提示 */
 
     int channels_tab;
     int channels_page;

@@ -27,7 +27,7 @@ def test_reading_workflow_triggers_and_filters_owner():
     wf = load("reading.yml")
     on = wf[True]  # PyYAML 把 on 解析成 True
     assert sorted(on["issues"]["types"]) == ["closed", "opened", "reopened"]
-    # 手动触发可以填 issue 编号重试（补地址之后），不填只重建待读列表
+    # 手动触发可以填 issue 编号重试（补地址之后），不填就重建待读和已读列表
     assert on["workflow_dispatch"]["inputs"]["issue"]["required"] is False
     job = next(iter(wf["jobs"].values()))
     assert "github.event.issue.user.login == 'kangqf'" in job["if"]
