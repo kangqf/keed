@@ -11,7 +11,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] GitHub 客户端支持分页列出已关闭的 read issue（按创建者和标题前缀过滤，排除 PR）；数量很多时也能取全
 - [ ] `done.json` 的字段和排序符合上面的约定；只收录全文文件已经存在的；同一篇不会同时出现在待读和已读里
