@@ -132,24 +132,27 @@ Implemented: main（01–10、13–16 完成，11–12 待人工验收，17–18
 //   Kindle 端排版时只读 PNG 头，超限的图直接排成 [图] 文字。
 // 订阅源列表 /keed/sources.json（每日抓取时生成，票 18）
 {"v":1,"updated":"2026-12-28 07:41","week_from":"2026-12-22",      // week_from：近 7 天窗口里最早那份列表的日期
+ "categories":[{"id":"vuln","name":"漏洞与利用"},…,{"id":"c-30caea","name":"供应链安全"},{"id":"misc","name":"综合"}],
+                                   // 全部分类（含 feed+ 新建的，票 19），页面的分类下拉框和「固定：」标签用它
  "feeds":[{"url":"…","title":"…","collection":"CustomRSS","group":"",
            "pin":"vuln",           // OPML 里 keedCategory 固定的分类；没有就不写
            "week":8,               // 最近 7 份 docs/feed/<日期>.json（含今天）里来自这个源的篇数
            "read":2,               // 待读 + 已读里来自这个源的篇数
            "status":"ok",          // 本次抓取："ok"、失败原因，或 null（没有抓取，例如被屏蔽）
-           "blocked":null}],       // 没屏蔽是 null；屏蔽了是 {"by":"feed"|"group","issue":12}，issue 为 null 表示来自配置文件
- "blocked_groups":[{"collection":"Big","group":"Blogs","issue":13,"feeds":1}]}   // feeds：这个分组里被整组屏蔽的源数
+           "blocked":null}],       // 没屏蔽是 null；屏蔽了是 {"by":"feed"|"group","issue":12}，issue 为 null 表示来自 keed.yml 或手工行
+ "blocked_groups":[{"collection":"Big","group":"Blogs","issue":13,"feeds":1},     // 直接来自 blocked_groups.txt（文件顺序）
+                   {"collection":null,"group":"Italiano","issue":null,"feeds":26}]} // 和 keed.yml exclude_groups（null = 所有合集）；feeds：属于它的源数
 ```
 
 **订阅源管理页**（票 18）
 
 - 每日抓取时生成 `docs/sources.json` 和 `docs/sources.html`，站点首页有「订阅源」入口。
 - 列出全部启用合集 OPML 里的源，被屏蔽的也列出。去重规则和抓取时一致：规范化 URL 相同的只列一次；没被屏蔽的那一处优先，其次取第一次出现的位置。同一合集、同一分组的源排在一起。
-- 屏蔽状态的来源：`config/blocked_feeds.txt`（按规范化 URL 精确匹配）、`config/blocked_groups.txt`（`合集/分组`，不区分大小写），每行一条，`#` 后面是注释，注释里第一个 `#数字` 就是屏蔽它的 issue，文件不存在当作空列表；keed.yml 的 `exclude_feeds`（URL 子串）和 `exclude_groups`（只看分组名）也算屏蔽，issue 为 null。源本身被屏蔽优先于分组被屏蔽。
+- 屏蔽状态的来源：`config/blocked_feeds.txt`（按规范化 URL 精确匹配）、`config/blocked_groups.txt`（`合集/分组`，不区分大小写），每行一条，`#` 后面是注释，注释里第一个 `#数字` 就是屏蔽它的 issue，文件不存在当作空列表；keed.yml 的 `exclude_feeds`（URL 子串）和 `exclude_groups`（只看分组名）也算屏蔽，issue 为 null。源本身被屏蔽优先于分组被屏蔽；没有分组的源不会被分组规则屏蔽。页面和抓取端用同一个判断（`crawler/sources.py` 的 `Blocklist`）。「已屏蔽分组」直接按 blocked_groups.txt 和 keed.yml 列出（OPML 里已经没有的分组也列出，源数为 0），不从源反推。
 - 统计口径：近 7 天篇数来自最近 7 份 `docs/feed/<日期>.json`（含今天），按 item.feed 的规范化 URL 计数。精读次数：reading.json 和 done.json 里的 id（去重）先在 30 天内的每日列表里查 feed，查不到再看 `docs/a/<id>.json` 的 `feed` 字段，都查不到就不计入任何源。
-- 页面是静态的，数据由脚本从 sources.json 加载；没有 JavaScript 时显示说明文字。页首是「添加订阅源」表单（地址 + 分类下拉框：自动 / 8 类），提交后打开预填 `feed+: <url> [分类id]` 的新建 issue 页（只接受 http/https 地址）；sources.json 加载失败时表单照样能用。下面是搜索框（按源名或地址过滤）和排序（按分组 / 近 7 天篇数 / 精读次数 / 失败的在前；相同的保持原顺序）。主列表只放没被屏蔽的源，每批渲染 100 行，底部「显示更多」（支持 IntersectionObserver 的浏览器滚到底自动加载）。按分组显示时，每个分组有标题和「屏蔽分组」按钮（`group-: <合集>/<分组>`，未分组的没有）；每行有「屏蔽」按钮（`feed-: <url>`）。「已屏蔽」一栏列出被屏蔽的分组（整组的源只计数，不逐个列出）和单独被屏蔽的源，显示屏蔽它的 issue 链接（重新打开该 issue 即撤销，见票 17）。
+- 页面是静态的，数据由脚本从 sources.json 加载；没有 JavaScript 时显示说明文字。页首是「添加订阅源」表单（地址 + 分类下拉框：自动 / 全部分类（含 feed+ 新建的，和 sources.json 的 categories 同一份）/「新分类…」），提交后打开预填 `feed+: <url> [分类id]` 的新建 issue 页（只接受 http/https 地址）；选「新分类…」时出现输入框，生成 `feed+: <url> <新分类名>`（名称不能为空、不能含 `#`）；sources.json 加载失败时表单照样能用。下面是搜索框（按源名或地址过滤）和排序（按分组 / 近 7 天篇数 / 精读次数 / 失败的在前；相同的保持原顺序）。主列表只放没被屏蔽的源，每批渲染 100 行，底部「显示更多」（支持 IntersectionObserver 的浏览器滚到底自动加载）。按分组显示时，每个分组有标题和「屏蔽分组」按钮（`group-: <合集>/<分组>`，未分组的没有）；每行有「屏蔽」按钮（`feed-: <url>`）。「已屏蔽」一栏列出被屏蔽的分组（整组的源只计数，不逐个列出）和单独被屏蔽的源，显示屏蔽它的 issue 链接（重新打开该 issue 即撤销，见票 17）。
 - 每日网页来源名旁边有「🚫」、健康页失效的源旁边有「移除」，都生成 `feed-: <url>` 的新建 issue 链接。
-- 所有命令 issue 链接都带 `labels=feed`，标题用 URL 编码（Python 端 `quote(safe="")`，页面脚本 `encodeURIComponent`）。Python 端的链接函数集中在 `crawler/site.py`（`feed_issue_base` / `feed_add_url` / `feed_block_url` / `group_block_url`，和 `mark_url` 放在一起）；页面脚本用 `feed_issue_base` 生成的同一个前缀。
+- 所有命令 issue 链接都带 `labels=feed`，标题用 URL 编码（Python 端 `quote(safe="")`，页面脚本 `encodeURIComponent`）。命令前缀（`read:`、`feed+:`、`feed-:`、`group-:`）只在 `crawler/site.py` 定义一次（`READ_PREFIX`、`FEED_PREFIXES`），工作流 `if` 条件里的 startsWith 由测试校验和它一致；页面脚本用的前缀和 `feed_issue_base` 都由 Python 写进页面。Python 端只有每日网页和健康页需要链接（`feed_block_url`）。
 
 **精读处理**
 
@@ -183,15 +186,23 @@ Implemented: main（01–10、13–16 完成，11–12 待人工验收，17–18
 - 数据版本不是 1 时，显示"数据版本不兼容，请升级"。
 - 设备上只读，不保存 GitHub token；"读完"操作在手机上关闭 issue 完成。
 
-**订阅源管理（issue 命令，票 17）**
+**订阅源管理（issue 命令，票 17、19）**
 
 - 用法和精读一致：owner 开一个标题为命令的 issue（打 `feed` 标签），`feed` 工作流在 issue 打开、重新打开或手动触发（填 issue 编号）时运行。只处理 owner 创建、标题以 `feed+:` / `feed-:` / `group-:` 开头的 issue（工作流 `if` 和 Python 各检查一次）；shell 里只传 issue 编号和事件类型。并发组按 issue 区分（`keed-feed-<编号>`），不和 daily、reading 共用。
-- 命令（票 18 的页面按钮生成同样的标题）：`feed+: <url> [分类id]` 添加；`feed-: <url>` 屏蔽一个源（规范化 URL 精确匹配）；`group-: <合集名>/<分组名>` 屏蔽一个 OPML 分组。解析宽松：多余空格、`<>` 包起来的 URL、分类id 和合集/分组名大小写都认。
-- `feed+`：先试抓。拿到 HTML 时自动发现 RSS：`<link rel="alternate">` 里 type 为 `application/rss+xml` 或 `application/atom+xml` 的都认，相对地址按页面 URL（有 `<base href>` 时按它）补全；多个时 RSS 优先、再按出现顺序取第一个，其他候选列在回复里。成功：回复源标题、最近 5 篇标题和每篇会被分到的类 → 追加到 `config/rss/CustomRSS.opml`（`keedCategory="<id>"` 固定分类，`keedIssue="<编号>"` 记来源；用 XML 库写入，属性自动转义，保留原有注释和排版）→ 关闭 issue。已经订阅过（任何合集里有同样的规范化 URL，输入地址和发现的 feed 地址都查）、返回 HTML 且发现不了 RSS、超时、HTTP 错误、解析失败、分类id 无效：只回复原因，不改配置，issue 保持打开。该源之前被 `feed-` 屏蔽过的，添加时顺便删掉屏蔽行；它本来就在某个合集里、只是被屏蔽了的，只解除屏蔽、不追加。
-- `feed-` / `group-`：写入 `config/blocked_feeds.txt` / `config/blocked_groups.txt`（每行一条，行尾 `# #<编号>`），回复这个源或分组近 7 天（含今天，按 data 分支 docs/feed 的 item.feed 或 collection+group 统计）被收录了多少篇，然后关闭 issue。已经屏蔽过（屏蔽列表里已有，或被 keed.yml 的 exclude_feeds / exclude_groups 排除）的回复「无需操作」并关闭。地址不在任何合集里、合集或分组不存在时回复原因，issue 保持打开。
-- 撤销：重新打开一个已经生效的命令 issue（这个 issue 写入的 OPML 行或屏蔽行还在）= 撤销，只删这个 issue 自己写入的那一条（按 `keedIssue` 或行尾 `#编号` 定位），回复后关闭。重新打开一个没有生效过的（之前失败的）命令 issue = 按当前标题重新执行。
-- 读取：`keedCategory` 优先于分组映射和关键词规则；屏蔽列表加载时和 keed.yml 的 exclude_feeds（子串）、exclude_groups（所有合集里同名分组）合并，文件不存在当作空列表。
-- 提交到 main：github-actions[bot] 身份，提交信息「订阅源：feed+ #N <源名>」「订阅源：feed- #N <源名>」「订阅源：group- #N <合集>/<分组>」「订阅源：撤销 feed+ #N <源名>」。只提交 CustomRSS.opml 和两个屏蔽列表。推送被拒绝时：拉取最新 main → 对齐过去 → 在最新文件上重新应用命令（重新检查是否已订阅 / 已屏蔽，不再联网）→ 提交 → 推送，最多 5 次；成功推送后才评论和关闭 issue。改动从第二天的每日抓取开始生效（daily 开始时读 main 的配置）。
+- 命令（票 18 的页面按钮生成同样的标题）：`feed+: <url> [分类]` 添加；`feed-: <url>` 屏蔽一个源（规范化 URL 精确匹配）；`group-: <合集名>/<分组名>` 屏蔽一个 OPML 分组。解析宽松：多余空格、`<>` 包起来的 URL、合集/分组名大小写都认。
+- `feed+`：先试抓。拿到 HTML 时自动发现 RSS：`<link rel="alternate">` 里 type 为 `application/rss+xml` 或 `application/atom+xml` 的都认，相对地址按页面 URL（有 `<base href>` 时按它）补全；多个时 RSS 优先、再按出现顺序取第一个，其他候选列在回复里。成功：回复源标题、最近 5 篇标题和每篇会被分到的类 → 追加到 CustomRSS 合集的 OPML（路径取 keed.yml 里 sources 中 name 为 CustomRSS 那一项的 file；`keedCategory="<id>"` 固定分类，`keedIssue="<编号>"` 记来源；用 XML 库写入，属性自动转义，写之前去掉控制字符，保留原有注释和排版）→ 关闭 issue。已经订阅过（任何合集里有同样的规范化 URL，输入地址和发现的 feed 地址都查）、返回 HTML 且发现不了 RSS、超时、HTTP 错误、解析失败：只回复原因，不改配置，issue 保持打开。该源之前被 `feed-` 屏蔽过的，添加时顺便删掉屏蔽行；它本来就在某个合集里、只是被屏蔽了的，只解除屏蔽、不追加。**不处理的屏蔽**（不改配置、回复原因、issue 保持打开）：源在合集里但所在分组被整组屏蔽——被 issue 屏蔽的告诉用户是哪个 issue、撤销它即可解除，被 keed.yml exclude_groups 排除的提示手动编辑 keed.yml；地址命中 keed.yml 的 exclude_feeds——提示手动编辑 keed.yml。
+- `feed+` 的分类（票 19）：URL 后面的整段文字（可以有空格）。先按现有分类的 id 匹配（不区分大小写），再按名称匹配（忽略空格、不区分大小写）；都匹配不上就新建一个分类，名称就是这段文字（合并多余空白），不能含 `#`。新分类 id：名称只含 ASCII 字母、数字、空格、`-`、`_` 时转小写、空格换成 `-`；否则 `c-` 加名称 UTF-8 sha1 的前 6 位；和已有 id 重复时加 `-2`、`-3`……。新分类写进 `config/categories_extra.txt`（每行 `id<TAB>名称  # #<issue>`），加载配置时按文件顺序插到 keed.yml categories 里「综合」(misc) 之前。新分类只靠 keedCategory 收文章，没有关键词规则。回复里写明「新建了分类 X（id）」。每日列表和 index.json 的 `categories` 会带上新分类，推送端、每日网页、源管理页都从数据读分类；Kindle 不使用分类。
+- `feed-` / `group-`：写入 `config/blocked_feeds.txt` / `config/blocked_groups.txt`（每行一条，行尾 `# #<编号>`），回复这个源或分组近 7 天（含今天，按 data 分支 docs/feed 的 item.feed 或 collection+group 统计）被收录了多少篇，然后关闭 issue。已经屏蔽过（屏蔽列表里已有，或被 keed.yml 的 exclude_feeds / exclude_groups 排除）的回复「无需操作」并关闭（效果列表为空）。地址不在任何合集里、合集或分组不存在时回复原因，issue 保持打开。
+- **效果记录**：每个执行成功的命令 issue 实际做过的改动记在 `config/feed_effects.json`（`{"<issue 编号>": [效果…]}`，机器维护）。效果有四种：`add_outline`（添加的 OPML 行，记完整属性）、`remove_block`（删掉的屏蔽行，记原始行）、`add_block`（添加的屏蔽行）、`add_category`（新建的分类行）。「无需操作」记为空列表。
+- **状态机**：执行成功 → 记下效果、关闭 issue。执行失败 → issue 保持打开，改标题后关闭再重新打开（或手动触发）即重试。有效果记录的 issue 被重新打开 → 撤销：按记录倒序逐条反做、删掉它的记录、加 `undone` 标签、回复后关闭。带 `undone` 标签的 issue 再被重新打开 → 按当前标题重新执行，成功后去掉 `undone` 标签。有效果记录的 issue 被手动触发（不是重新打开）→ 只回复「已经生效」并关闭，不会重复执行。
+- **撤销规则**（只反做这个 issue 自己的效果）：
+  - `add_outline` → 删掉 keedIssue 和 xmlUrl 都相同的 outline；已经不在就跳过。
+  - `add_block` → 删掉这个 issue 写的那一行。如果那一行已经被后来的 issue 删了（例如 #1 `feed-` X 之后 #2 `feed+` X 解除了屏蔽），保持现状（X 仍然不屏蔽），并把后来那个 issue 记录里「恢复这一行」的效果标记作废：#1 已经撤销，以后撤销 #2 也不会再把 #1 的屏蔽恢复出来。
+  - `remove_block` → 把原始行原样加回去（行尾仍是当初屏蔽它的 issue 编号），所以撤销 #2 后 X 重新被 #1 屏蔽，之后再撤销 #1 就会解除；如果这条效果已经作废（来源 issue 已撤销），或者现在已经有别的行屏蔽了同一个源 / 分组，就不加。
+  - `add_category` → 删掉这个分类，但还有别的源（任何合集）固定到它时保留（回复里说明）。不是这个 issue 新建的分类，撤销它时从不删除。
+  - 效果列表为空 → 什么都不改，回复说明当时就无需操作。
+- 读取：`keedCategory` 优先于分组映射和关键词规则；屏蔽列表加载时和 keed.yml 的 exclude_feeds（子串）、exclude_groups（所有合集里同名分组）合并，文件不存在当作空列表。CustomRSS 的 OPML（机器维护）解析失败时 feed 命令和每日抓取都直接报错，不静默跳过整个合集；上游合集解析失败仍是打印原因后跳过。
+- 提交到 main：github-actions[bot] 身份，提交信息「订阅源：feed+ #N <源名>」（新建分类时带「（新建分类 X）」）「订阅源：feed- #N <源名>」「订阅源：group- #N <合集>/<分组>」「订阅源：feed- #N 无需操作 <地址>」「订阅源：撤销 feed+ #N <参数>」。只提交 CustomRSS 的 OPML、两个屏蔽列表、feed_effects.json 和 categories_extra.txt。推送被拒绝时：拉取最新 main → 对齐过去 → 在最新文件上重新应用命令（重新检查是否已订阅 / 已屏蔽 / 已记录效果，不再联网）→ 提交 → 推送，最多 5 次；成功推送后才评论、改标签和关闭 issue。改动从第二天的每日抓取开始生效（daily 开始时读 main 的配置）。精读和订阅源命令共用 `crawler/gh.py`（GitHubClient、owner 检查、GitRepo、推送重试骨架）。
 
 ## 测试决策
 
@@ -201,7 +212,7 @@ Implemented: main（01–10、13–16 完成，11–12 待人工验收，17–18
   2. 精读处理：issue 处理入口，注入假的 GitHub 客户端（issue 数据、评论、标题修改、打开的 issue 列表）和假的 HTTP 获取函数，断言全文 JSON、待读列表、精读网页的内容，以及发出的评论和标题修改。覆盖：非 owner 开的 issue 被忽略、feed 全文优先、回退到原网页、微信跳过原网页、失败时回复评论、关闭后从待读移到已读、重新打开后回到待读、没有全文的不进已读、已关闭 issue 的分页、HTML 到段落的各种元素。
   3. 推送端：推送入口，注入当前时间、假的站点读取函数（返回 fixture JSON）、记录型的发送函数和临时状态文件，断言发出的消息内容、条数、字节数和状态变化。覆盖：周末不发、9 点之前不发、周一合并三天、补推、最多回看 7 天、12 点提醒且只提醒一次、4000 字节切分和最多 3 条时自动缩减、发送失败时不更新状态、resend 不改状态。
   4. 阅读器：沿用上游已有的 `preview.c` 假网络回放和 `test_core.c` 单元断言（先例：tt_micro 正文内嵌、离线保存后重开）。把待读列表和全文的地址路由到 fixture，断言书架卡片、列表、阅读页、缓存同步和清理、断网时退回缓存、版本不兼容时的提示，并生成预览帧 PNG。宿主机上运行 `make test`，ASan/UBSan 下也要能通过。
-  5. 订阅源命令：命令处理入口 `handle_feed_issue`，注入假的 GitHub 客户端（issue 数据、评论、关闭）和假的 HTTP 获取函数，在临时仓库目录上断言 config/ 下的文件改动和评论。覆盖：每条命令的成功、失败、撤销，RSS 自动发现（相对地址、RSS 优先、其他候选），已订阅检查（规范化 URL、全部合集），特殊字符转义和 OPML 排版，近 7 天统计，keedCategory 进每日分类，屏蔽列表进加载；推送重试用本地裸仓库验证真实 git。
+  5. 订阅源命令：命令处理入口 `handle_feed_issue`，注入假的 GitHub 客户端（issue 数据、评论、关闭）和假的 HTTP 获取函数，在临时仓库目录上断言 config/ 下的文件改动和评论。覆盖：每条命令的成功、失败、撤销，效果记录和 undone 状态机（屏蔽后解除再分别撤销两者、重复屏蔽的空效果、重新执行），分类匹配与新建（id 冲突、带空格、中文）和撤销时删除没人用的分类，被分组屏蔽或 keed.yml 排除时拒绝，控制字符清洗，CustomRSS 损坏时报错，RSS 自动发现（相对地址、RSS 优先、其他候选），已订阅检查（规范化 URL、全部合集），特殊字符转义和 OPML 排版，近 7 天统计，keedCategory 进每日分类，屏蔽列表进加载；推送重试用本地裸仓库验证真实 git。
 - **跨端约定**：抓取端测试生成的 JSON 样本作为 fixture 提交，推送端和阅读器的测试直接使用这些样本。这样 JSON 格式变了，三端的测试会同时失败。
 - 真机验证（PW3 触摸方向、刷新波形）、真实 SeaTalk 群的显示效果、Actions 和 Pages 的端到端运行，属于人工验收，不放进自动化测试。
 

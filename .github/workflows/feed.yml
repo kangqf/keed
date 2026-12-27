@@ -1,10 +1,11 @@
 name: feed
 
 # 订阅源命令（票 17）：owner 开的 issue，标题是下面三种之一 → 校验 → 改 config/ → 提交到 main → 评论回复
-#   feed+: <url> [分类id]      添加订阅源（RSS 地址或网站首页，首页自动发现 RSS）
+#   feed+: <url> [分类]        添加订阅源（RSS 地址或网站首页，首页自动发现 RSS）；分类不存在时新建
 #   feed-: <url>               屏蔽订阅源
 #   group-: <合集名>/<分组名>   屏蔽 OPML 分组
-# 重新打开一个已经生效的命令 issue = 撤销。手动触发：填 issue 编号重试。
+# 重新打开一个已经生效的命令 issue = 撤销（按 config/feed_effects.json 反做，加 undone 标签）；带 undone 的再重新打开 = 重新执行。
+# 手动触发：填 issue 编号重试。
 on:
   issues:
     types: [opened, reopened]
