@@ -8,20 +8,24 @@ h1{font-size:22px;margin:8px 0 4px}h2{font-size:17px;margin:24px 0 6px;padding-b
 li{padding:6px 0;border-bottom:1px dashed var(--line)}li .m{color:var(--sub);font-size:12px}
 .mark{margin-left:6px;font-size:13px}.block{margin-left:6px;opacity:.6}nav a{margin-right:10px}
 .tabs{margin:12px 0 0;font-size:15px}
-</style><style>.add input,.tools input{width:100%;box-sizing:border-box;margin:4px 0;padding:8px;font-size:16px}.add select,.tools select,.add button,#more{font-size:16px;padding:6px 10px;margin:4px 6px 4px 0}#more{width:100%}li.g{border-bottom:none;padding-top:14px}.act{margin-left:8px;font-size:13px}.bad{color:#d70015}code{font-size:13px}</style></head><body><nav class="sub"><a href="index.html">← 全部日期</a></nav><h1>keed · 订阅源</h1><form id="add" class="add"><h2>添加订阅源</h2><input id="addurl" type="url" inputmode="url" placeholder="RSS 地址或网站首页" autocomplete="off"><select id="addcat"><option value="">自动分类</option><option value="vuln">漏洞与利用</option><option value="web">Web 安全</option><option value="redteam">红队与渗透</option><option value="binary">二进制与逆向</option><option value="mobile">移动与 IoT</option><option value="threat">威胁情报与恶意软件</option><option value="cloud">云与 AI 安全</option><option value="misc">综合</option></select><button type="submit">添加</button><p id="addmsg" class="sub">会打开 GitHub 新建 issue（标题 <code>feed+: 地址 [分类]</code>），提交后由 Action 试抓并写入配置，第二天抓取生效。</p></form><noscript><p>这个页面需要 JavaScript：订阅源列表从 sources.json 加载，搜索、排序和按钮都由脚本生成。没有 JavaScript 时可以直接查看 sources.json，或在 GitHub 新建标题为 <code>feed+: 地址</code> / <code>feed-: 地址</code> / <code>group-: 合集/分组</code>、标签为 feed 的 issue。</p></noscript><h2>全部订阅源</h2><div class="tools"><input id="q" type="search" placeholder="搜索源名或地址" autocomplete="off"><select id="sort"><option value="">按分组</option><option value="week">近 7 天篇数</option><option value="read">精读次数</option><option value="fail">失败的在前</option></select></div><p id="msg" class="sub">正在加载订阅源列表…</p><ul id="list"></ul><button id="more" type="button" hidden>显示更多</button><h2>已屏蔽</h2><div id="blocked" class="sub">（加载后显示）</div><script>(function(){
-var BASE="https://github.com/kangqf/keed/issues/new?labels=feed&title=",ISSUES="https://github.com/kangqf/keed/issues/",CATS={"vuln": "漏洞与利用", "web": "Web 安全", "redteam": "红队与渗透", "binary": "二进制与逆向", "mobile": "移动与 IoT", "threat": "威胁情报与恶意软件", "cloud": "云与 AI 安全", "misc": "综合"},BATCH=100;
+</style><style>.add input,.tools input{width:100%;box-sizing:border-box;margin:4px 0;padding:8px;font-size:16px}.add select,.tools select,.add button,#more{font-size:16px;padding:6px 10px;margin:4px 6px 4px 0}#more{width:100%}li.g{border-bottom:none;padding-top:14px}.act{margin-left:8px;font-size:13px}.bad{color:#d70015}code{font-size:13px}[hidden]{display:none!important}</style></head><body><nav class="sub"><a href="index.html">← 全部日期</a></nav><h1>keed · 订阅源</h1><form id="add" class="add"><h2>添加订阅源</h2><input id="addurl" type="url" inputmode="url" placeholder="RSS 地址或网站首页" autocomplete="off"><select id="addcat"><option value="">自动分类</option><option value="vuln">漏洞与利用</option><option value="web">Web 安全</option><option value="redteam">红队与渗透</option><option value="binary">二进制与逆向</option><option value="mobile">移动与 IoT</option><option value="threat">威胁情报与恶意软件</option><option value="cloud">云与 AI 安全</option><option value="misc">综合</option><option value="__new__">新分类…</option></select><input id="addnew" type="text" placeholder="新分类名（例如：供应链安全）" autocomplete="off" hidden><button type="submit">添加</button><p id="addmsg" class="sub">会打开 GitHub 新建 issue（标题 <code>feed+: 地址 [分类]</code>），提交后由 Action 试抓并写入配置，第二天抓取生效。选「新分类…」会新建一个分类。</p></form><noscript><p>这个页面需要 JavaScript：订阅源列表从 sources.json 加载，搜索、排序和按钮都由脚本生成。没有 JavaScript 时可以直接查看 sources.json，或在 GitHub 新建标题为 <code>feed+: 地址</code> / <code>feed-: 地址</code> / <code>group-: 合集/分组</code>、标签为 feed 的 issue。</p></noscript><h2>全部订阅源</h2><div class="tools"><input id="q" type="search" placeholder="搜索源名或地址" autocomplete="off"><select id="sort"><option value="">按分组</option><option value="week">近 7 天篇数</option><option value="read">精读次数</option><option value="fail">失败的在前</option></select></div><p id="msg" class="sub">正在加载订阅源列表…</p><ul id="list"></ul><button id="more" type="button" hidden>显示更多</button><h2>已屏蔽</h2><div id="blocked" class="sub">（加载后显示）</div><script>(function(){
+var BASE="https://github.com/kangqf/keed/issues/new?labels=feed&title=",ISSUES="https://github.com/kangqf/keed/issues/",CMD={"add": "feed+:", "block": "feed-:", "group": "group-:"},BATCH=100,NEWCAT="__new__",CATS={};
 function $(id){return document.getElementById(id);}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){
 return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c];});}
 function issueUrl(t){return BASE+encodeURIComponent(t);}
 function link(u,t,cls){if(!/^https?:\/\//i.test(u))u="#";
 return '<a'+(cls?' class="'+cls+'"':'')+' href="'+esc(u)+'" target="_blank" rel="noopener">'+t+'</a>';}
-function by(issue){return issue?link(ISSUES+issue,"#"+issue):"配置文件";}
+function by(issue){return issue?link(ISSUES+issue,"#"+issue):"keed.yml 或手工编辑";}
+function trim(s){return String(s||"").replace(/\s+/g," ").replace(/^ | $/g,"");}
+$("addcat").addEventListener("change",function(){$("addnew").hidden=$("addcat").value!==NEWCAT;});
 $("add").addEventListener("submit",function(e){
 e.preventDefault();
-var u=String($("addurl").value||"").replace(/^\s+|\s+$/g,""),c=$("addcat").value,m=$("addmsg");
+var u=trim($("addurl").value),c=$("addcat").value,m=$("addmsg");
 if(!/^https?:\/\/\S+$/i.test(u)){m.textContent="请填写 http:// 或 https:// 开头的地址（RSS 地址或网站首页）。";return;}
-var url=issueUrl("feed+: "+u+(c?" "+c:""));
+if(c===NEWCAT){c=trim($("addnew").value);
+if(!c||c.indexOf("#")>=0){m.textContent="请填写新分类名（不能含 #），例如：供应链安全。";return;}}
+var url=issueUrl(CMD.add+" "+u+(c?" "+c:""));
 window.open(url,"_blank");
 m.innerHTML="已打开 GitHub 新建 issue，提交后由 Action 试抓并写入配置；没有打开就"+link(url,"点这里")+"。";});
 var all=[],shown=[],n=0,grouped=true,last=null,gcount={},summary="";
@@ -30,7 +34,7 @@ function key(f,s){return s==="week"?f.week:s==="read"?f.read:(failed(f)?1:0);}
 function gk(f){return f.collection+"\n"+f.group;}
 function header(f){
 var h='<li class="g"><b>'+esc(f.collection)+(f.group?" / "+esc(f.group):"（未分组）")+'</b> <span class="sub">('+gcount[gk(f)]+')</span>';
-if(f.group)h+=" "+link(issueUrl("group-: "+f.collection+"/"+f.group),"屏蔽分组","act");
+if(f.group)h+=" "+link(issueUrl(CMD.group+" "+f.collection+"/"+f.group),"屏蔽分组","act");
 return h+"</li>";}
 function status(f){
 if(f.status==="ok")return "✓ 正常";
@@ -40,7 +44,7 @@ function row(f){
 var meta=(grouped?"":esc(f.collection+(f.group?" / "+f.group:""))+" · ")+"近 7 天 "+f.week+" 篇 · 精读 "+f.read+" · "+status(f);
 return '<li data-url="'+esc(f.url)+'">'+link(f.url,esc(f.title||f.url))+
 (f.pin?' <span class="sub">固定：'+esc(CATS[f.pin]||f.pin)+"</span>":"")+" "+
-link(issueUrl("feed-: "+f.url),"屏蔽","act")+'<div class="m">'+esc(f.url)+'</div><div class="m">'+meta+"</div></li>";}
+link(issueUrl(CMD.block+" "+f.url),"屏蔽","act")+'<div class="m">'+esc(f.url)+'</div><div class="m">'+meta+"</div></li>";}
 function more(){
 var end=Math.min(n+BATCH,shown.length),h="";
 for(;n<end;n++){var f=shown[n];if(grouped&&gk(f)!==last){last=gk(f);h+=header(f);}h+=row(f);}
@@ -57,7 +61,7 @@ more();}
 function blocked(d){
 var h="",gs=d.blocked_groups||[];
 for(var i=0;i<gs.length;i++){var g=gs[i];
-h+="<li><b>"+esc(g.collection+" / "+g.group)+'</b> <span class="sub">（整组 '+g.feeds+" 个源）</span> · "+by(g.issue)+"</li>";}
+h+="<li><b>"+esc(g.collection==null?g.group+"（所有合集）":g.collection+" / "+g.group)+'</b> <span class="sub">（整组 '+g.feeds+" 个源）</span> · "+by(g.issue)+"</li>";}
 for(i=0;i<all.length;i++){var f=all[i];if(!f.blocked||f.blocked.by!=="feed")continue;
 h+="<li>"+link(f.url,esc(f.title||f.url))+" · "+by(f.blocked.issue)+'<div class="m">'+esc(f.url)+"</div></li>";}
 $("blocked").innerHTML=h?"<ul>"+h+"</ul>":'<p class="sub">没有屏蔽的源或分组。</p>';}
@@ -68,7 +72,8 @@ if(typeof IntersectionObserver==="function"){
 new IntersectionObserver(function(es){if(es[0].isIntersecting&&n<shown.length)more();}).observe($("more"));}
 if(typeof fetch!=="function"){$("msg").textContent="浏览器不支持 fetch，无法加载订阅源列表。";return;}
 fetch("sources.json",{cache:"no-store"}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
-.then(function(d){all=d.feeds||[];gcount={};var nb=0;
+.then(function(d){all=d.feeds||[];gcount={};var nb=0,cs=d.categories||[];
+for(var j=0;j<cs.length;j++)CATS[cs[j].id]=cs[j].name;
 for(var i=0;i<all.length;i++){var f=all[i];if(f.blocked){nb++;continue;}gcount[gk(f)]=(gcount[gk(f)]||0)+1;}
 summary="共 "+all.length+" 个源（已屏蔽 "+nb+"）· 近 7 天从 "+d.week_from+" 起 · 更新于 "+d.updated;
 render();blocked(d);})
