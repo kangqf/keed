@@ -430,8 +430,9 @@ static int keed_download_missing(App *a, int progress, const ItemList *list, int
  * 2. 待读拿到了：依次下载本地还没有的全文 → 补齐缺的图片（票 14，「同步图片 i/M」）→ 保存列表；
  *    已读拿到了：只保存列表（已读全文在第一次打开时才下载，见 load_keed_article）；
  * 3. 拉取失败的列表退回本地缓存（待读版本不兼容时不退回，由调用方提示升级）；
- * 4. 只有两个列表都拿到最新、或者都从缓存读到时才清理缓存（保留「待读全部 ∪ 已读最新 KEED_DONE_CACHE_MAX 篇」），
- *    某一个拉取失败、另一个是最新的时候不清理，避免刚从待读移到已读的文章被误删。
+ * 4. 只有两个列表都从网络拿到最新时才清理缓存（保留「待读全部 ∪ 已读最新 KEED_DONE_CACHE_MAX 篇」）；
+ *    只要有一个来自缓存（或拿不到）就不清理：缓存里的两个列表可能是不同时刻存下的（待读已经是新的、已读还是旧的），
+ *    刚从待读移到已读的文章两边都不在，按它们清理会误删。
  * progress 为 0 时（目录页自动刷新）不弹加载提示。调用者用 keed_load_free 释放 k。 */
 static void keed_load(App *a, int progress, KeedLoad *k) {
     memset(k, 0, sizeof(*k));
@@ -455,7 +456,7 @@ static void keed_load(App *a, int progress, KeedLoad *k) {
     }
     if (k->todo_rc != 0 && k->todo_rc != KEED_ERR_VERSION) k->todo_cached = keed_cached_list(a, 0, &k->todo) == 0;
     if (k->done_rc != 0) k->done_cached = keed_cached_list(a, 1, &k->done) == 0;
-    int prune = (k->todo_rc == 0 && k->done_rc == 0) || (k->todo_cached && k->done_cached);
+    int prune = k->todo_rc == 0 && k->done_rc == 0;
     if (prune) k->removed = keed_cache_prune_lists(a->home, &k->todo, &k->done);
     fprintf(stderr,
             "newsreader: 精读同步：待读 %d 篇（%s，新下载 %d 篇，失败 %d），已读 %d 篇（%s），图片失败 %d 张，%s清理 %d 篇\n",

@@ -2124,7 +2124,7 @@ int main(int argc, char **argv) {
     }
 
     /* keed: 10d. 票 16 已读标签：已读文章第一次打开时下载全文和图片、之后断网可看；done.json 失败 / 版本不兼容
-     * 只影响已读标签；缓存保留规则（待读全部 ∪ 已读最新 50 篇，两个列表都可信时才清理）；刷新作用于当前标签；
+     * 只影响已读标签；缓存保留规则（待读全部 ∪ 已读最新 50 篇，两个列表都从网络拿到最新时才清理）；刷新作用于当前标签；
      * 600×800 下标签行不和列表、更新时间那一行重叠 */
     {
         char h3[512];
@@ -2358,6 +2358,72 @@ int main(int argc, char **argv) {
         fake.keed_list_variant = 0;
         app_free(&kd);
         free(pd.prev_px);
+    }
+
+    /* keed: 10e. 缓存误删回放：只有待读和已读两个列表都从网络拿到最新时才清理，只要有一个来自缓存就不清理。
+     * 第一次同步成功（X 在待读）→ 第二次待读里已经没有 X、已读拉取失败 → 第三次断网进入：X 的全文和图片都还在；
+     * 之后已读里出现 X，断网能从已读标签打开 */
+    {
+        char h4[512];
+        snprintf(h4, sizeof(h4), "%s-prune", home);
+        mkdir_p(h4);
+        PreviewCtx pp;
+        memset(&pp, 0, sizeof(pp));
+        pp.outdir = outdir;
+        pp.seq = 260;
+        DisplayHooks ph;
+        memset(&ph, 0, sizeof(ph));
+        ph.present = present_hook;
+        ph.ctx = &pp;
+        App kp;
+        app_init(&kp, CANVAS_W, CANVAS_H, font, h4, fake_fetch, &fake, ph);
+        app_start(&kp);
+        fake.keed_list_variant = 0;
+        fake.keed_done_variant = 0;
+        tap_u(&kp, &pp, "prune_sync1", 300, HOME_CARD_CY(0));
+        CHECK(kp.screen == SCREEN_LIST && kp.items.n == 4 && strcmp(kp.items.v[0].id, KEED_IMG_ID) == 0 &&
+                  keed_cache_has_article(h4, KEED_IMG_ID) && keed_cache_has_image(h4, KEED_IMG_ID, 1) &&
+                  keed_cache_has_image(h4, KEED_IMG_ID, 2),
+              "误删回放 1：第一次同步成功，X 在待读里，全文和图片已缓存");
+        tap_u(&kp, &pp, "prune_sync1_home", 80, 30);
+
+        fake.keed_list_variant = 1;
+        fake.keed_done_fail = 1;
+        tap_u(&kp, &pp, "prune_sync2", 300, HOME_CARD_CY(0));
+        CHECK(kp.screen == SCREEN_LIST && kp.items.n == 3 && keed_cache_has_article(h4, KEED_IMG_ID),
+              "误删回放 2：待读已经没有 X、已读拉取失败：不清理");
+        tap_u(&kp, &pp, "prune_sync2_home", 80, 30);
+        fake.keed_done_fail = 0;
+
+        fake.fail_all = 1;
+        tap_u(&kp, &pp, "prune_offline", 300, HOME_CARD_CY(0));
+        CHECK(kp.screen == SCREEN_LIST && kp.items.n == 3, "误删回放 3：断网进入，待读显示缓存的 3 篇");
+        CHECK(keed_cache_has_article(h4, KEED_IMG_ID) && keed_cache_has_image(h4, KEED_IMG_ID, 1) &&
+                  keed_cache_has_image(h4, KEED_IMG_ID, 2),
+              "误删回放 3：两个列表都来自缓存时不清理，X 不在缓存的任何列表里，全文和图片也都还在");
+        tap_u(&kp, &pp, "prune_offline_home", 80, 30);
+        fake.fail_all = 0;
+
+        /* 联网后已读列表里出现 X（两个列表都最新，正常清理，X 在已读前 50 篇里保留），再断网从已读打开 */
+        fake.keed_done_variant = 1;
+        tap_u(&kp, &pp, "prune_sync4", 300, HOME_CARD_CY(0));
+        tap_u(&kp, &pp, "prune_sync4_home", 80, 30);
+        fake.fail_all = 1;
+        int art_before = fake.n_keed_article, img_before = fake.n_keed_image;
+        tap_u(&kp, &pp, "prune_offline2", 300, HOME_CARD_CY(0));
+        tap_keed_tab(&kp, &pp, "prune_offline2_done", 1);
+        CHECK(kp.keed_tab == 1 && kp.items.n == 3 && strcmp(kp.items.v[0].id, KEED_IMG_ID) == 0,
+              "误删回放 4：断网切到已读，X 排第一");
+        tap_u(&kp, &pp, "prune_offline2_open", 300, row_center_y(&kp, 0));
+        CHECK(kp.screen == SCREEN_READER && kp.rdoc.title && strcmp(kp.rdoc.title, KEED_IMG_TITLE) == 0 &&
+                  reader_image_page(&kp, 1, NULL) >= 0 && fake.n_keed_article == art_before &&
+                  fake.n_keed_image == img_before,
+              "误删回放 4：断网从已读打开 X，全文和图片都来自它当待读时的缓存");
+        fake.fail_all = 0;
+        fake.keed_done_variant = 0;
+        fake.keed_list_variant = 0;
+        app_free(&kp);
+        free(pp.prev_px);
     }
 
     CHECK(pc.full_frames == 0 && pc.last_full == 0,
