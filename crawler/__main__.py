@@ -48,7 +48,7 @@ def main(argv=None) -> int:
         gh = GitHubClient.from_env(cfg["repo"])
         rebuild_reading(Path(args.data), cfg, gh=gh)
         if args.push:
-            publish(Path(args.data), cfg, gh, GitRepo(Path(args.data)), "data: 重建待读列表")
+            publish(Path(args.data), cfg, gh, GitRepo(Path(args.data)), "data: 重建待读和已读列表")
         return 0
     return 1
 

@@ -50,7 +50,8 @@
 >     `src/app.{c,h}`：`keed_sync` 换成 `keed_load`（一次拉两个列表；待读照旧下载全文和图片，已读只存列表；拉取失败的
 >     列表退回缓存；**清理规则：只有待读和已读两个列表都从网络拿到最新时才清理缓存；只要有一个来自缓存（或拿不到），
 >     就不清理**——缓存里的两个列表可能是不同时刻存下的，刚从待读移到已读的文章两边都不在，按它们清理会误删），
->     列表页顶栏下加「待读 N / 已读 M」标签（`ACT_KEED_TAB`、`draw_keed_tabs`，样式同板块页切换按钮；`App.keed_tab`、
+>     列表页顶栏下加「待读 N / 已读 M」标签（`ACT_KEED_TAB`、`draw_keed_tabs`，样式同板块页切换按钮；`App.keed_tab`（`KeedTab`：`KEED_TAB_TODO`/`KEED_TAB_DONE`，
+>     同时是 `keed_counts[]`、`KeedLoad.tab[]`、`KEED_TABS[]` 的下标；已读状态 `KeedDoneState`）、
 >     `keed_other` 存另一个标签的列表，切换不联网；进入时默认待读），点更新时间和 10 分钟自动刷新（`keed_tick`）都
 >     停在当前标签；已读文章第一次打开时走原来的 `load_keed_article`（现场下载全文和图片），之后断网读缓存；
 >     done.json 失败或版本不兼容只影响已读标签（有缓存显示缓存并提示，没有缓存在空列表处显示原因，
@@ -60,7 +61,7 @@
 >     （10b：卡片 → 列表 → 阅读页 → 缓存同步与清理 → 断网回退 → 版本提示 → 票 14 图片：页码与块尺寸、改字号重新分页、
 >     断网显示缓存图、坏图退回 [图]、大图单独占页、清理图片目录；票 16：标签切换与样式；10c：600×800 书架布局检查；
 >     10d（票 16）：已读首次打开下载全文和图片、断网回看、done.json 失败/版本不兼容、缓存保留规则、刷新停在当前标签、
->     600×800 标签行布局检查；10e：缓存误删回放（待读去掉 X 且已读失败 → 断网进入，X 的全文和图片仍在、可从已读打开）；假网络 `keed_done_variant` 0–3 / `keed_done_version` / `keed_done_fail`），
+>     600×800 标签行布局检查；10e：缓存误删回放（待读去掉 X 且已读失败 → 断网进入，X 的全文和图片仍在、可从已读打开）；假网络 `keed_done_variant`（`DONE_LIST_SAMPLE/MOVED/MANY/EMPTY`） / `keed_done_version` / `keed_done_fail`），
 >     `tests/fixtures/keed/` 是跨端样本副本（不要手改，用 `make keed-fixtures` 同步）。
 > - **发布**：推送 `kindle-v*` tag（如 `kindle-v1.1.12-keed1`）后，`.github/workflows/kindle-release.yml` 在 ubuntu 上
 >   用 zig 0.17.1 跑 `make test-san` / `make test` / `make preview` / `make kindle`（arm-linux-musleabi 软浮点，PW3）/

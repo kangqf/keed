@@ -1,14 +1,14 @@
 name: reading
 
 # 精读：issue 打开 → 抓全文；打开 / 关闭 / 重新打开 → 重建待读 / 已读列表
-# 手动触发：填 issue 编号 → 重试这个 issue（例如在正文里补了地址之后）；不填 → 只重建待读列表
+# 手动触发：填 issue 编号 → 重试这个 issue（例如在正文里补了地址之后）；不填 → 重建待读和已读列表
 on:
   issues:
     types: [opened, closed, reopened]
   workflow_dispatch:
     inputs:
       issue:
-        description: "issue 编号（可选：补地址后重试；不填只重建待读列表）"
+        description: "issue 编号（可选：补地址后重试；不填就重建待读和已读列表）"
         required: false
         type: string
 
@@ -18,7 +18,7 @@ permissions:
 
 # 每个 issue 一个并发组，不和每日抓取、也不和别的 issue 共用：
 # GitHub 的并发组里最多只保留一个排队的运行，新的会把旧的取消掉，共用一个组时连开几个 issue 会丢。
-# 同时写 data 分支的一致性由 Python 里的“拉取 → rebase → 重新生成待读列表 → 提交 → 推送”重试循环保证。
+# 同时写 data 分支的一致性由 Python 里的“拉取 → rebase → 重新生成待读和已读列表 → 提交 → 推送”重试循环保证。
 concurrency:
   group: keed-reading-${{ github.event.issue.number || inputs.issue || 'rebuild' }}
   cancel-in-progress: false
@@ -67,7 +67,7 @@ jobs:
           ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue }}
         run: python -m crawler mark --data data --issue "$ISSUE_NUMBER" --push
 
-      - name: 重建待读列表
+      - name: 重建待读和已读列表
         if: github.event_name == 'workflow_dispatch' && inputs.issue == ''
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
