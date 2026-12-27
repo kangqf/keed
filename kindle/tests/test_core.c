@@ -1470,6 +1470,51 @@ static void test_canvas_round_frame(void) {
     canvas_free(&c);
 }
 
+/* keed: 目录页「更新时间」统一按东八区显示，不看设备时区；NEWSREADER_TZ_OFFSET（±HH:MM）可覆盖 */
+static void test_display_clock(void) {
+    const long long ts = 1798347787LL;   /* 2026-12-27 05:03:07Z = 北京时间 13:03:07 */
+    const long long late = 1798403400LL; /* 2026-12-27 20:30:00Z = 北京时间次日 04:30:00 */
+    const char *zones[] = {"UTC", "PST8PDT", "UTC-8"};
+    char buf[16];
+    unsetenv("NEWSREADER_TZ_OFFSET");
+    for (size_t i = 0; i < sizeof(zones) / sizeof(zones[0]); i++) {
+        setenv("TZ", zones[i], 1);
+        tzset();
+        char msg[96];
+        format_display_clock(ts, buf, sizeof(buf));
+        snprintf(msg, sizeof(msg), "TZ=%s 时更新时间仍是北京时间 13:03:07（实际 %s）", zones[i], buf);
+        CHECK(strcmp(buf, "13:03:07") == 0, msg);
+        format_display_clock(late, buf, sizeof(buf));
+        snprintf(msg, sizeof(msg), "TZ=%s 时跨日也按北京时间 04:30:00（实际 %s）", zones[i], buf);
+        CHECK(strcmp(buf, "04:30:00") == 0, msg);
+    }
+    setenv("TZ", "PST8PDT", 1);
+    tzset();
+    setenv("NEWSREADER_TZ_OFFSET", "+09:00", 1);
+    format_display_clock(ts, buf, sizeof(buf));
+    CHECK(strcmp(buf, "14:03:07") == 0, "NEWSREADER_TZ_OFFSET=+09:00 覆盖成东九区");
+    setenv("NEWSREADER_TZ_OFFSET", "-05:30", 1);
+    format_display_clock(ts, buf, sizeof(buf));
+    CHECK(strcmp(buf, "23:33:07") == 0, "NEWSREADER_TZ_OFFSET=-05:30 支持负偏移和半小时");
+    setenv("NEWSREADER_TZ_OFFSET", "00:00", 1);
+    format_display_clock(ts, buf, sizeof(buf));
+    CHECK(strcmp(buf, "05:03:07") == 0, "NEWSREADER_TZ_OFFSET=00:00（不带符号）按 UTC 显示");
+    const char *bad[] = {"", "8", "+8", "+0800", "+15:00", "+08:60", "abc", "+08:00x"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        setenv("NEWSREADER_TZ_OFFSET", bad[i], 1);
+        format_display_clock(ts, buf, sizeof(buf));
+        char msg[96];
+        snprintf(msg, sizeof(msg), "NEWSREADER_TZ_OFFSET=\"%s\" 格式不对时退回东八区（实际 %s）", bad[i], buf);
+        CHECK(strcmp(buf, "13:03:07") == 0, msg);
+    }
+    CHECK(display_tz_offset_min(NULL) == 480 && display_tz_offset_min("-05:30") == -330 &&
+              display_tz_offset_min("+14:00") == 840 && display_tz_offset_min("x") == 480,
+          "显示偏移（分钟）：默认 480，覆盖值按 ±HH:MM 解析");
+    unsetenv("NEWSREADER_TZ_OFFSET");
+    setenv("TZ", "Asia/Shanghai", 1);
+    tzset();
+}
+
 int main(void) {
     setenv("TZ", "Asia/Shanghai", 1);
     tzset();
@@ -1499,6 +1544,7 @@ int main(void) {
     test_keed_cache_retention(); /* keed: 票 16 */
     test_wake_detection();
     test_canvas_round_frame();
+    test_display_clock(); /* keed: 更新时间东八区 */
     printf("\n%d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }

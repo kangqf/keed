@@ -283,6 +283,33 @@ void format_time_epoch(long long ts, char *out, size_t cap) {
     if (localtime_r(&t, &tmv)) strftime(out, cap, "%m-%d %H:%M", &tmv);
 }
 
+/* keed: 更新时间东八区显示（见 util.h） */
+int display_tz_offset_min(const char *spec) {
+    if (!spec) return DISPLAY_TZ_DEFAULT_MIN;
+    const char *p = spec;
+    int sign = 1;
+    if (*p == '+' || *p == '-') sign = (*p++ == '-') ? -1 : 1;
+    if (!isdigit((unsigned char)p[0]) || !isdigit((unsigned char)p[1]) || p[2] != ':' ||
+        !isdigit((unsigned char)p[3]) || !isdigit((unsigned char)p[4]) || p[5] != '\0')
+        return DISPLAY_TZ_DEFAULT_MIN;
+    int h = (p[0] - '0') * 10 + (p[1] - '0');
+    int m = (p[3] - '0') * 10 + (p[4] - '0');
+    if (m > 59 || h * 60 + m > 14 * 60) return DISPLAY_TZ_DEFAULT_MIN;
+    return sign * (h * 60 + m);
+}
+
+void format_clock_at(long long ts, int offset_min, char *out, size_t cap) {
+    if (cap == 0) return;
+    out[0] = '\0';
+    time_t t = (time_t)(ts + (long long)offset_min * 60);
+    struct tm tmv;
+    if (gmtime_r(&t, &tmv)) strftime(out, cap, "%H:%M:%S", &tmv);
+}
+
+void format_display_clock(long long ts, char *out, size_t cap) {
+    format_clock_at(ts, display_tz_offset_min(getenv(DISPLAY_TZ_ENV)), out, cap);
+}
+
 void format_datetime_prefix(const char *s, char *out, size_t cap) {
     if (cap == 0) return;
     out[0] = '\0';

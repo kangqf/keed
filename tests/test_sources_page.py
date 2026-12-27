@@ -396,3 +396,10 @@ def test_group_rules_never_block_ungrouped_feeds_in_crawler_or_page(env):
     assert http.calls == [FEED_A]                                # 抓取端照常抓
     src = read_json(data / "docs" / "sources.json")
     assert [(f["url"], f["blocked"]) for f in src["feeds"]] == [(FEED_A, None)]
+
+
+@needs_node
+def test_summary_says_updated_time_is_beijing_time(sources_env):
+    _, data = sources_env
+    assert read_json(data / "docs" / "sources.json")["updated"] == "2026-12-28 07:41"   # JSON 值不变
+    assert "更新于 2026-12-28 07:41（北京时间）" in run_page(data)[-1]["msg"]
