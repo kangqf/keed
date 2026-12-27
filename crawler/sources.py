@@ -67,36 +67,128 @@ def read_blocked_lines(path: Path) -> list[tuple[str, int | None]]:
     return [x for x in map(parse_block_line, path.read_text(encoding="utf-8").splitlines()) if x]
 
 
+@dataclass
+class Block:
+    """一个源为什么被屏蔽。by：feed（按地址）/ group（整个分组）；issue：屏蔽列表行尾的 #编号（keed.yml 和手工行为 None）；
+    where：file（屏蔽列表文件）/ keed.yml；entry：命中的那一条（屏蔽行的条目或 keed.yml 里的值）。"""
+    by: str
+    issue: int | None
+    where: str
+    entry: str
+
+
+class Blocklist:
+    """屏蔽规则：屏蔽列表文件（feed- / group- 命令维护）+ keed.yml 的 exclude_feeds / exclude_groups。
+    抓取端（load_feeds）、订阅源页（sources_page）和 feed+ 命令共用这一份判断。
+
+    - 源：屏蔽列表按规范化 URL 精确匹配；keed.yml exclude_feeds 按 URL 子串（不区分大小写）。
+    - 分组：屏蔽列表是 `<合集>/<分组>`（不区分大小写，只屏蔽这一个合集的）；keed.yml exclude_groups 只写分组名，
+      所有合集里同名的分组都算。没有分组的源（group 为空）不会被分组规则屏蔽。
+    """
+
+    def __init__(self, cfg: dict, root: Path | None = None):
+        root = Path(root or cfg["_root"])
+        self.feed_lines = read_blocked_lines(root / BLOCKED_FEEDS_FILE)
+        self.group_lines = read_blocked_lines(root / BLOCKED_GROUPS_FILE)
+        self._feeds: dict[str, tuple[str, int | None]] = {}
+        for e, n in self.feed_lines:
+            self._feeds.setdefault(normalize_url(e), (e, n))
+        self._groups: dict[str, tuple[str, int | None]] = {}
+        for e, n in self.group_lines:
+            self._groups.setdefault(e.lower(), (e, n))
+        self.yml_feeds = [x for x in cfg.get("exclude_feeds", []) if x]
+        self.yml_groups = [x for x in cfg.get("exclude_groups", []) if x]
+
+    def feed_block(self, url: str) -> Block | None:
+        hit = self._feeds.get(normalize_url(url))
+        if hit:
+            return Block("feed", hit[1], "file", hit[0])
+        low = url.lower()
+        yml = next((x for x in self.yml_feeds if x.lower() in low), None)
+        return Block("feed", None, "keed.yml", yml) if yml else None
+
+    def group_block(self, collection: str, group: str) -> Block | None:
+        if not group:
+            return None
+        hit = self._groups.get(f"{collection}/{group}".lower())
+        if hit:
+            return Block("group", hit[1], "file", hit[0])
+        yml = next((x for x in self.yml_groups if x.lower() == group.lower()), None)
+        return Block("group", None, "keed.yml", yml) if yml else None
+
+    def block_of(self, f: Feed) -> Block | None:
+        """源本身被屏蔽优先，其次是所在分组。"""
+        return self.feed_block(f.url) or self.group_block(f.collection, f.group)
+
+    def blocked_groups(self) -> list[dict]:
+        """被屏蔽的分组，直接来自屏蔽列表文件（按文件顺序）和 keed.yml（collection 为 None：所有合集里的同名分组）。"""
+        out = []
+        for e, n in self.group_lines:
+            coll, _, group = e.partition("/")
+            out.append({"collection": coll.strip(), "group": group.strip(), "issue": n})
+        out += [{"collection": None, "group": g, "issue": None} for g in self.yml_groups]
+        return out
+
+    def matches_group(self, g: dict, f: Feed) -> bool:
+        """f 是否属于 blocked_groups() 里的这一项。"""
+        if not f.group or f.group.lower() != g["group"].lower():
+            return False
+        return g["collection"] is None or f.collection.lower() == g["collection"].lower()
+
+
+CUSTOM_COLLECTION = "CustomRSS"   # feed+ 命令写入的合集（config/keed.yml sources 里 name 为 CustomRSS 的那一项）
+
+
+class OpmlError(RuntimeError):
+    """机器维护的 OPML（CustomRSS）解析失败：不能静默跳过整个合集。"""
+
+
+def custom_source(cfg: dict) -> dict:
+    """config 里 name 为 CustomRSS 的合集（feed+ 写入它，路径取它的 file）。"""
+    for src in cfg.get("sources", []):
+        if src.get("name") == CUSTOM_COLLECTION:
+            return src
+    raise OpmlError(f"config/keed.yml 的 sources 里没有 name 为 {CUSTOM_COLLECTION} 的合集")
+
+
+def read_collection(root: Path, src: dict) -> list[Feed] | None:
+    """读取一个合集的 OPML。文件不存在返回 None；解析失败时，上游合集打印原因后返回 None（跳过），
+    CustomRSS（机器维护，feed+ 命令写入）抛 OpmlError，让运行报错。"""
+    path = Path(root) / src["file"]
+    if not path.exists():
+        return None
+    try:
+        return parse_opml(path.read_text(encoding="utf-8", errors="replace"), src["name"])
+    except ET.ParseError as e:
+        if src.get("name") == CUSTOM_COLLECTION:
+            raise OpmlError(f"{src['file']} 解析失败：{e}（这个合集由 feed+ 命令维护，不能跳过；请修复文件后重跑）") from e
+        print(f"[!] OPML 解析失败，跳过：{path}: {e}")
+        return None
+
+
 def load_feeds(cfg: dict) -> list[Feed]:
     root = Path(cfg["_root"])
-    excl_groups = {g.lower() for g in cfg.get("exclude_groups", [])}
-    excl_feeds = [s.lower() for s in cfg.get("exclude_feeds", [])]
-    blocked_feeds = {normalize_url(u) for u, _ in read_blocked_lines(root / BLOCKED_FEEDS_FILE)}
-    blocked_groups = {g.lower() for g, _ in read_blocked_lines(root / BLOCKED_GROUPS_FILE)}
+    blocks = Blocklist(cfg, root)
     seen: set[str] = set()
     feeds: list[Feed] = []
     for src in cfg.get("sources", []):
         if src.get("enabled", True) is False:
             continue
-        path = root / src["file"]
-        if not path.exists():
-            print(f"[!] OPML 不存在，跳过：{path}")
-            continue
-        try:
-            items = parse_opml(path.read_text(encoding="utf-8", errors="replace"), src["name"])
-        except ET.ParseError as e:
-            print(f"[!] OPML 解析失败，跳过：{path}: {e}")
+        items = read_collection(root, src)
+        if items is None:
+            if not (root / src["file"]).exists():
+                print(f"[!] OPML 不存在，跳过：{root / src['file']}")
             continue
         n_group = n_feed = n_dup = 0
         for f in items:
-            if f.group.lower() in excl_groups or f"{f.collection}/{f.group}".lower() in blocked_groups:
-                n_group += 1
+            blk = blocks.block_of(f)
+            if blk:
+                if blk.by == "group":
+                    n_group += 1
+                else:
+                    n_feed += 1
                 continue
-            low = f.url.lower()
             key = normalize_url(f.url)
-            if any(x in low for x in excl_feeds) or key in blocked_feeds:
-                n_feed += 1
-                continue
             if key in seen:
                 n_dup += 1
                 continue

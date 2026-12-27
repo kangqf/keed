@@ -62,7 +62,7 @@ def main(argv=None) -> int:
         from .feedcmd import MainRepo, handle_feed_issue
         root = Path(cfg["_root"])
         return handle_feed_issue(root, cfg, args.issue, data_dir=Path(args.data) if args.data else None,
-                                 action=args.action, repo=MainRepo(root) if args.push else None)
+                                 action=args.action, repo=MainRepo(root, cfg) if args.push else None)
     return 1
 
 

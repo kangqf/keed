@@ -1,32 +1,36 @@
-"""订阅源 issue 命令（票 17）：owner 开一个带命令标题的 issue，Action 校验后改 config/ 并提交到 main。
+"""订阅源 issue 命令（票 17、19）：owner 开一个带命令标题的 issue，Action 校验后改 config/ 并提交到 main。
 
-命令（标题；票 18 的页面按钮会生成同样的格式）：
-    feed+: <url> [分类id]     添加订阅源（RSS 地址或网站首页，首页自动发现 RSS）；分类id 固定分类
+命令（标题；票 18 的页面按钮会生成同样的格式，前缀定义在 site.FEED_PREFIXES）：
+    feed+: <url> [分类]       添加订阅源（RSS 地址或网站首页，首页自动发现 RSS）；分类固定分类
     feed-: <url>              屏蔽一个订阅源（规范化 URL 精确匹配）
     group-: <合集名>/<分组名>  屏蔽整个 OPML 分组
 
 存储（机器维护）：
-    添加 → config/rss/CustomRSS.opml 追加 <outline ... keedCategory="<id>" keedIssue="<N>" />
+    添加 → CustomRSS 合集的 OPML（路径取 config 里 sources 的 file）追加 <outline ... keedCategory keedIssue />
     屏蔽 → config/blocked_feeds.txt / config/blocked_groups.txt，每行一条，行尾 `# #<N>`
+    效果记录 → config/feed_effects.json：{issue 编号: [这个 issue 实际做过的改动]}，撤销时逐条反做
 
-入口：
-    handle_feed_issue(root, cfg, number, gh=..., getter=..., data_dir=..., action=..., repo=...)
-重新打开一个已经生效的命令 issue = 撤销（只删这个 issue 自己写入的那一条），回复后关闭。
+状态机（handle_feed_issue）：
+    执行成功 → 记下效果、关闭 issue；失败 → 只回复原因，issue 保持打开（改标题后重新打开或手动触发即可重试）
+    有效果记录的 issue 被重新打开 → 按记录撤销、加 undone 标签、关闭
+    带 undone 标签的 issue 被重新打开 → 重新执行，成功后去掉 undone 标签
 """
 from __future__ import annotations
 
+import json
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from datetime import timedelta
-from urllib.parse import urljoin, urlsplit
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urljoin, urlsplit
 
 from .classify import Classifier
 from .fetch import Getter, http_get, looks_like_html, parse_feed
-from .gh import GitHubClient, GitRepo, is_owner_command, publish_with_retry
-from .sources import BLOCKED_FEEDS_FILE, BLOCKED_GROUPS_FILE, parse_block_line, parse_opml, read_blocked_lines
+from .gh import GitHubClient, GitRepo, is_owner_command, issue_labels, publish_with_retry
+from .sources import (BLOCKED_FEEDS_FILE, BLOCKED_GROUPS_FILE, Blocklist, custom_source, parse_block_line,
+                      read_blocked_lines, read_collection)
 from .site import FEED_PREFIXES, load_json
 from .util import clip, normalize_url, now_local
 
@@ -34,6 +38,8 @@ _CMD_RE = re.compile(r"^\s*(" + "|".join(re.escape(p[:-1]) for p in FEED_PREFIXE
                      re.I | re.S)
 PREVIEW_N = 5
 STATS_DAYS = 7
+EFFECTS_FILE = "config/feed_effects.json"
+UNDONE_LABEL = "undone"
 
 
 # ---------------------------------------------------------------- 命令解析
@@ -76,7 +82,8 @@ def parse_command(title: str) -> Command | None:
 # ---------------------------------------------------------------- 入口
 
 def handle_feed_issue(root: Path | None, cfg: dict, number: int, gh=None, getter: Getter = http_get,
-                      data_dir: Path | None = None, action: str = "opened", now=None, repo=None) -> int:
+                      data_dir: Path | None = None, action: str = "opened", now: datetime | None = None,
+                      repo=None) -> int:
     root = Path(root or cfg["_root"])
     gh = gh or GitHubClient.from_env(cfg["repo"])
     now = now or now_local(cfg["timezone_offset"])
@@ -88,19 +95,27 @@ def handle_feed_issue(root: Path | None, cfg: dict, number: int, gh=None, getter
         print(f"[i] #{number} 已关闭，忽略")
         return 0
     cmd = parse_command(iss.get("title", ""))
-    ctx = Ctx(root, cfg, number, getter, Path(data_dir) if data_dir else None, now)
+    ctx = Ctx(root, cfg, number, getter, Path(data_dir) if data_dir else None, now, cmd)
 
-    if action == "reopened" and owns_entry(root, number, cfg):
-        change = Change(lambda: undo(ctx))
-    elif cmd.kind == "feed+":
-        change = plan_add(ctx, cmd)
-    elif cmd.kind == "feed-":
-        change = plan_block_feed(ctx, cmd)
-    else:
-        change = plan_block_group(ctx, cmd)
+    if str(number) in read_effects(root):
+        # 已经生效：重新打开 = 撤销；其他情况（手动触发、上次推送后没来得及关闭）只提示
+        change = Change(lambda: undo(ctx)) if action == "reopened" else Change(lambda: already_applied(ctx))
+    else:   # 没有生效过（新开、之前失败、或者已撤销带 undone 标签）→ 执行
+        if cmd.kind == "feed+":
+            change = plan_add(ctx, cmd)
+        elif cmd.kind == "feed-":
+            change = plan_block_feed(ctx, cmd)
+        else:
+            change = plan_block_group(ctx, cmd)
+        change = recorded(ctx, change)
 
     result = commit_change(root, change, repo)
     gh.comment(number, result.comment)
+    labels = issue_labels(iss)
+    if result.undone and UNDONE_LABEL not in labels:
+        gh.add_label(number, UNDONE_LABEL)
+    if result.effects is not None and UNDONE_LABEL in labels:
+        gh.remove_label(number, UNDONE_LABEL)
     if result.close:
         gh.close_issue(number)
     return 0
@@ -115,20 +130,23 @@ class Ctx:
     number: int
     getter: Getter
     data_dir: Path | None
-    now: object
+    now: datetime
+    cmd: Command
 
     def custom_path(self) -> Path:
-        for src in self.cfg.get("sources", []):
-            if src.get("name") == CUSTOM_COLLECTION:
-                return self.root / src["file"]
-        return self.root / "config/rss/CustomRSS.opml"
+        return self.root / custom_source(self.cfg)["file"]
+
+    def custom_rel(self) -> str:
+        return custom_source(self.cfg)["file"]
 
 
 @dataclass
 class Result:
     comment: str
     close: bool = False
-    message: str = ""        # 提交信息；空 = 没有改动文件
+    message: str = ""                  # 提交信息；空 = 没有改动文件
+    effects: list[dict] | None = None  # 执行成功时这个 issue 做过的改动（可以为空列表）；None = 失败或不是执行
+    undone: bool = False               # 撤销（加 undone 标签）
 
 
 @dataclass
@@ -140,6 +158,41 @@ class Change:
 
 def fixed(result: Result) -> Change:
     return Change(lambda: result)
+
+
+# ---------------------------------------------------------------- 效果记录
+
+def read_effects(root: Path) -> dict[str, list[dict]]:
+    path = Path(root) / EFFECTS_FILE
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8") or "{}")
+
+
+def write_effects(root: Path, data: dict[str, list[dict]]) -> None:
+    path = Path(root) / EFFECTS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ordered = dict(sorted(data.items(), key=lambda kv: int(kv[0])))
+    path.write_text(json.dumps(ordered, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+
+def recorded(ctx: Ctx, change: Change) -> Change:
+    """执行成功（effects 不为 None）时把效果写进效果记录。重新应用时如果发现别的运行已经记下了，就不再执行。"""
+    def apply() -> Result:
+        if str(ctx.number) in read_effects(ctx.root):
+            return already_applied(ctx)
+        res = change.apply()
+        if res.effects is not None:
+            data = read_effects(ctx.root)
+            data[str(ctx.number)] = res.effects
+            write_effects(ctx.root, data)
+        return res
+    return Change(apply)
+
+
+def already_applied(ctx: Ctx) -> Result:
+    return Result(f"ℹ️ #{ctx.number} 已经生效（`{EFFECTS_FILE}` 里有它的效果记录），无需重复执行。"
+                  "要撤销就关闭后重新打开这个 issue。", close=True)
 
 
 # ---------------------------------------------------------------- 文件读写
@@ -168,8 +221,18 @@ def _write_xml(path: Path, root: ET.Element) -> None:
                     encoding="utf-8")
 
 
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\ufffe\uffff]")
+
+
+def clean_text(s: str) -> str:
+    """去掉控制字符（XML 1.0 不允许，换行和制表符也换成空格），合并空白。写 OPML 属性和分类名之前用。"""
+    return re.sub(r"\s+", " ", _CTRL_RE.sub(" ", s or "")).strip()
+
+
 def append_outline(path: Path, attrs: dict[str, str]) -> None:
-    """在 OPML 的 body 末尾追加一个 outline，沿用前一个兄弟节点的换行缩进。用 ElementTree 写，属性自动转义。"""
+    """在 OPML 的 body 末尾追加一个 outline，沿用前一个兄弟节点的换行缩进。用 ElementTree 写，属性自动转义，
+    写之前清洗控制字符。"""
+    attrs = {k: clean_text(v) for k, v in attrs.items()}
     root = _parse_xml(path)
     body = root.find("body")
     if body is None:
@@ -188,8 +251,8 @@ def append_outline(path: Path, attrs: dict[str, str]) -> None:
     _write_xml(path, root)
 
 
-def remove_outlines(path: Path, number: int) -> list[dict]:
-    """删掉 keedIssue == number 的 outline（任意层级），返回被删的属性。"""
+def remove_outlines(path: Path, number: int, xml_url: str) -> list[dict]:
+    """删掉 keedIssue == number 且 xmlUrl 相同的 outline（任意层级），返回被删的属性。"""
     if not path.exists():
         return []
     root = _parse_xml(path)
@@ -197,7 +260,7 @@ def remove_outlines(path: Path, number: int) -> list[dict]:
     for parent in root.iter():
         kids = list(parent)
         for i, el in enumerate(kids):
-            if el.tag == "outline" and el.get("keedIssue") == str(number):
+            if el.tag == "outline" and el.get("keedIssue") == str(number) and el.get("xmlUrl") == xml_url:
                 if i == len(kids) - 1 and i > 0:
                     kids[i - 1].tail = el.tail
                 parent.remove(el)
@@ -207,23 +270,34 @@ def remove_outlines(path: Path, number: int) -> list[dict]:
     return removed
 
 
-def append_block_line(path: Path, entry: str, number: int, header: str) -> None:
+def append_line(path: Path, line: str, header: str) -> None:
     text = path.read_text(encoding="utf-8") if path.exists() else header
     if text and not text.endswith("\n"):
         text += "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text + f"{entry}  # #{number}\n", encoding="utf-8")
+    path.write_text(text + line + "\n", encoding="utf-8")
 
 
-def remove_block_lines(path: Path, match: Callable[[str, int | None], bool]) -> list[tuple[str, int | None]]:
-    """删掉 match(条目, issue) 为真的行（注释行不动），返回被删的条目。"""
+def block_line(entry: str, number: int) -> str:
+    return f"{entry}  # #{number}"
+
+
+@dataclass
+class Removed:
+    line: str            # 原始行（去掉首尾空白）
+    entry: str
+    issue: int | None
+
+
+def remove_block_lines(path: Path, match: Callable[[str, int | None], bool], limit: int | None = None) -> list[Removed]:
+    """删掉 match(条目, issue) 为真的行（注释行不动，最多 limit 行），返回被删的行。"""
     if not path.exists():
         return []
     keep, removed = [], []
     for raw in path.read_text(encoding="utf-8").splitlines(keepends=True):
         parsed = parse_block_line(raw)
-        if parsed and match(*parsed):
-            removed.append(parsed)
+        if parsed and match(*parsed) and (limit is None or len(removed) < limit):
+            removed.append(Removed(raw.strip(), *parsed))
         else:
             keep.append(raw)
     if removed:
@@ -240,31 +314,12 @@ class Sub:
 
 
 def all_subscriptions(ctx: Ctx) -> dict[str, list[Sub]]:
-    """全部合集（包括 enabled: false 的）里的源，按规范化 URL 分组。"""
+    """全部合集（包括 enabled: false 的）里的源，按规范化 URL 分组。CustomRSS 解析失败时抛 OpmlError。"""
     out: dict[str, list[Sub]] = {}
     for src in ctx.cfg.get("sources", []):
-        path = ctx.root / src["file"]
-        if not path.exists():
-            continue
-        try:
-            feeds = parse_opml(path.read_text(encoding="utf-8", errors="replace"), src["name"])
-        except ET.ParseError:
-            continue
-        for f in feeds:
+        for f in read_collection(ctx.root, src) or []:
             out.setdefault(normalize_url(f.url), []).append(Sub(f.url, f.title, f.collection, f.group))
     return out
-
-
-def owns_entry(root: Path, number: int, cfg: dict | None = None) -> bool:
-    ctx = Ctx(root, cfg or {}, number, http_get, None, None)
-    if any(n == number for _, n in read_blocked_lines(root / BLOCKED_FEEDS_FILE)):
-        return True
-    if any(n == number for _, n in read_blocked_lines(root / BLOCKED_GROUPS_FILE)):
-        return True
-    path = ctx.custom_path()
-    if not path.exists():
-        return False
-    return any(el.get("keedIssue") == str(number) for el in _parse_xml(path).iter("outline"))
 
 
 # ---------------------------------------------------------------- 试抓与 RSS 自动发现
@@ -421,32 +476,65 @@ def plan_add(ctx: Ctx, cmd: Command) -> Change:
     return Change(lambda: apply_add(ctx, cmd, url, p))
 
 
+def _by(issue: int | None) -> str:
+    return f"#{issue}" if issue else "手工添加的一行"
+
+
+def _blocked_elsewhere(ctx: Ctx, blocks: Blocklist, urls: list[str], subs: list[Sub]) -> str:
+    """feed+ 不能处理的屏蔽（不改配置，回复原因）：keed.yml 的 exclude_feeds，或者所在分组整个被屏蔽
+    （合集里的每一处都被分组屏蔽才算；有一处没被屏蔽，这个源其实已经在抓了）。返回原因，空串 = 没有。"""
+    for u in urls:
+        b = blocks.feed_block(u)
+        if b and b.where == "keed.yml":
+            return (f"`{u}` 命中 `config/keed.yml` 的 exclude_feeds（{code(b.entry)}），feed+ 不改 keed.yml。"
+                    "需要的话请手动编辑 keed.yml 删掉这一项。")
+    if subs and all(blocks.group_block(s.collection, s.group) for s in subs):
+        out = []
+        for s in subs:
+            b = blocks.group_block(s.collection, s.group)
+            if b.where == "keed.yml":
+                out.append(f"{_sub_where(s)} 被 `config/keed.yml` 的 exclude_groups（{code(b.entry)}）排除，"
+                           "需要手动编辑 keed.yml")
+            elif b.issue:
+                out.append(f"{_sub_where(s)} 整个分组被 #{b.issue} 屏蔽，撤销它（关闭后重新打开 #{b.issue}）即可解除")
+            else:
+                out.append(f"{_sub_where(s)} 整个分组被 `{BLOCKED_GROUPS_FILE}` 里手工添加的一行屏蔽，删掉那一行即可解除")
+        return f"这个源（{code(subs[0].title)}，`{subs[0].url}`）已经在合集里，但所在分组被屏蔽了：" + "；".join(out) + "。"
+    return ""
+
+
 def apply_add(ctx: Ctx, cmd: Command, url: str, p: Probe | None) -> Result:
     """在当前文件上应用 feed+（推送重试时重放）。p 为 None 表示输入地址已经在合集里（没有试抓）。"""
     n = ctx.number
     feed_url = p.feed_url if p else url
     keys = {normalize_url(url), normalize_url(feed_url)}
     subs = all_subscriptions(ctx)
-    existing = next((subs[k] for k in keys if k in subs), None)
-    blocked_path = ctx.root / BLOCKED_FEEDS_FILE
-    blocked = [(e, m) for e, m in read_blocked_lines(blocked_path) if normalize_url(e) in keys]
+    existing = next((subs[k] for k in keys if k in subs), [])
+    blocks = Blocklist(ctx.cfg, ctx.root)
 
-    if existing and not blocked:
+    why = _blocked_elsewhere(ctx, blocks, list(dict.fromkeys([url, feed_url] + [s.url for s in existing])), existing)
+    if why:
+        return fail_result(ctx, why)
+    line_blocked = any(blocks.feed_block(u) for u in (url, feed_url))
+    if existing and not line_blocked:
         where = "、".join(f"{_sub_where(s)}（{code(s.title)}，`{s.url}`）" for s in existing)
         return fail_result(ctx, f"已经订阅过：{where}。")
+    if p is None and not existing:
+        # 规划时输入地址还在合集里，重新应用时（拉取最新 main 之后）已经不在了：没有试抓结果，让用户重试
+        return fail_result(ctx, "处理期间这个地址的订阅状态被别的提交改了。")
 
-    unblocked = remove_block_lines(blocked_path, lambda e, m: normalize_url(e) in keys)
-    by = "、".join(f"#{m}" if m else "手工" for _, m in unblocked)
+    effects: list[dict] = []
+    unblocked = remove_block_lines(ctx.root / BLOCKED_FEEDS_FILE, lambda e, m: normalize_url(e) in keys)
+    effects += [{"op": "remove_block", "file": BLOCKED_FEEDS_FILE, "line": r.line} for r in unblocked]
+    by = "、".join(_by(r.issue) for r in unblocked)
     if existing:   # 合集里本来就有，只是被 feed- 屏蔽了：解除屏蔽即可
         s = existing[0]
         return Result(
             f"✅ 这个源已经在 {_sub_where(s)} 里（{code(s.title)}，`{s.url}`），之前被 {by} 屏蔽，现已解除屏蔽。"
-            "\n\n明天的每日抓取起生效。",
-            close=True, message=f"订阅源：feed+ #{n} 解除屏蔽 {one_line(s.title or s.url)}")
+            "\n\n明天的每日抓取起生效；重新打开这个 issue 即可撤销（恢复屏蔽）。",
+            close=True, message=f"订阅源：feed+ #{n} 解除屏蔽 {one_line(s.title or s.url)}", effects=effects)
 
-    if p is None:   # 规划时输入地址还在合集里，重新应用时（拉取最新 main 之后）已经不在了：没有试抓结果，让用户重试
-        return fail_result(ctx, "处理期间这个地址的订阅状态被别的提交改了。")
-    title = p.title or (urlsplit(feed_url).hostname or feed_url)
+    title = clean_text(p.title) or (urlsplit(feed_url).hostname or feed_url)
     attrs = {"title": title, "text": title, "type": "rss", "xmlUrl": feed_url}
     if p.discovered:
         attrs["htmlUrl"] = url
@@ -454,14 +542,15 @@ def apply_add(ctx: Ctx, cmd: Command, url: str, p: Probe | None) -> Result:
         attrs["keedCategory"] = cmd.category
     attrs["keedIssue"] = str(n)
     append_outline(ctx.custom_path(), attrs)
+    effects.append({"op": "add_outline", "file": ctx.custom_rel(), "attrs": {k: clean_text(v) for k, v in attrs.items()}})
     return Result(_added_comment(ctx, cmd, url, p, title, by), close=True,
-                  message=f"订阅源：feed+ #{n} {one_line(title)}")
+                  message=f"订阅源：feed+ #{n} {one_line(title)}", effects=effects)
 
 
 def _added_comment(ctx: Ctx, cmd: Command, url: str, p: Probe, title: str, unblocked_by: str) -> str:
     cfg = ctx.cfg
     names = {c["id"]: c["name"] for c in cfg.get("categories", [])}
-    clf = Classifier(cfg, year=getattr(ctx.now, "year", None))
+    clf = Classifier(cfg, year=ctx.now.year)
     lines = [f"✅ 已添加订阅源 {code(title)}，明天的每日抓取起生效。", ""]
     lines.append(f"- feed 地址：`{p.feed_url}`")
     if p.discovered:
@@ -471,7 +560,7 @@ def _added_comment(ctx: Ctx, cmd: Command, url: str, p: Probe, title: str, unblo
     lines.append(f"- 分类：{'固定为 ' + names[cmd.category] + f'（`{cmd.category}`）' if cmd.category else '自动（按关键词规则）'}")
     if unblocked_by:
         lines.append(f"- 这个源之前被 {unblocked_by} 屏蔽，已顺便解除屏蔽")
-    lines.append(f"- 写入 `config/rss/CustomRSS.opml`（`keedIssue=\"{ctx.number}\"`）；重新打开这个 issue 即可撤销")
+    lines.append(f"- 写入 `{ctx.custom_rel()}`（`keedIssue=\"{ctx.number}\"`）；重新打开这个 issue 即可撤销")
     entries = sorted(p.entries, key=lambda e: -(e.ts or 0))[:PREVIEW_N]
     lines += ["", f"最近 {len(entries)} 篇和会被分到的类：" if entries else "feed 里暂时没有文章。"]
     for e in entries:
@@ -500,6 +589,12 @@ def _recent_line(n: int | None) -> str:
     return f"近 {STATS_DAYS} 天收录了 {n} 篇。" if n is not None else f"（近 {STATS_DAYS} 天收录篇数暂时统计不到：没有读到 data 分支。）"
 
 
+def _noop(ctx: Ctx, kind: str, what: str, reason: str) -> Result:
+    """已经是目标状态：效果列表为空，也要记下来（撤销它时什么都不做）。"""
+    return Result(f"ℹ️ {reason}，无需操作。重新打开这个 issue 也不会改动任何配置。", close=True,
+                  message=f"订阅源：{kind} #{ctx.number} 无需操作 {one_line(what)}", effects=[])
+
+
 # ---------------------------------------------------------------- feed-
 
 def plan_block_feed(ctx: Ctx, cmd: Command) -> Change:
@@ -513,27 +608,25 @@ def plan_block_feed(ctx: Ctx, cmd: Command) -> Change:
 
 def apply_block_feed(ctx: Ctx, url: str) -> Result:
     n, key = ctx.number, normalize_url(url)
-    path = ctx.root / BLOCKED_FEEDS_FILE
-    prior = [m for e, m in read_blocked_lines(path) if normalize_url(e) == key]
-    if prior:
-        by = "、".join(f"#{m}" if m else "手工添加的一行" for m in prior)
-        return Result(f"ℹ️ 这个源已经被 {by} 屏蔽，无需操作。", close=True)
-    low = url.lower()
-    yml = [x for x in ctx.cfg.get("exclude_feeds", []) if x and x.lower() in low]
-    if yml:
-        return Result(f"ℹ️ 这个源已经被 `config/keed.yml` 的 exclude_feeds（{code(yml[0])}）排除，无需操作。", close=True)
+    b = Blocklist(ctx.cfg, ctx.root).feed_block(url)
+    if b and b.where == "file":
+        return _noop(ctx, "feed-", url, f"这个源已经被 {_by(b.issue)} 屏蔽")
+    if b:
+        return _noop(ctx, "feed-", url, f"这个源已经被 `config/keed.yml` 的 exclude_feeds（{code(b.entry)}）排除")
     subs = all_subscriptions(ctx).get(key)
     if not subs:
         return fail_result(ctx, f"任何合集里都没有地址为 `{url}` 的订阅源（按规范化 URL 精确匹配，不是子串）。",
                            "可以从每日网页、健康页或订阅源页面上的按钮生成命令，地址会和订阅源完全一致。")
     s = subs[0]
-    append_block_line(path, s.url, n, FEEDS_HEADER)
+    line = block_line(s.url, n)
+    append_line(ctx.root / BLOCKED_FEEDS_FILE, line, FEEDS_HEADER)
     cnt = recent_count(ctx, lambda it: normalize_url(it.get("feed", "")) == key)
     where = "、".join(_sub_where(x) for x in subs)
     return Result(
         f"🚫 已屏蔽订阅源 {code(s.title)}（`{s.url}`，在 {where}）。{_recent_line(cnt)}\n\n"
         f"写入 `{BLOCKED_FEEDS_FILE}`，明天的每日抓取起生效；重新打开这个 issue 即可撤销。",
-        close=True, message=f"订阅源：feed- #{n} {one_line(s.title or s.url)}")
+        close=True, message=f"订阅源：feed- #{n} {one_line(s.title or s.url)}",
+        effects=[{"op": "add_block", "file": BLOCKED_FEEDS_FILE, "line": line}])
 
 
 # ---------------------------------------------------------------- group-
@@ -566,51 +659,94 @@ def apply_block_group(ctx: Ctx, coll: str, group: str) -> Result:
         return fail_result(ctx, f"合集 {code(coll)} 里没有叫 {code(group)} 的分组，可选：{listed}。")
     group = have[group.lower()]
     entry = f"{coll}/{group}"
-    path = ctx.root / BLOCKED_GROUPS_FILE
-    prior = [m for e, m in read_blocked_lines(path) if e.lower() == entry.lower()]
-    if prior:
-        by = "、".join(f"#{m}" if m else "手工添加的一行" for m in prior)
-        return Result(f"ℹ️ 分组 {code(entry)} 已经被 {by} 屏蔽，无需操作。", close=True)
-    if group.lower() in {g.lower() for g in ctx.cfg.get("exclude_groups", [])}:
-        return Result(f"ℹ️ 分组 {code(group)} 已经被 `config/keed.yml` 的 exclude_groups 排除（所有合集），无需操作。",
-                      close=True)
-    append_block_line(path, entry, n, GROUPS_HEADER)
+    b = Blocklist(ctx.cfg, ctx.root).group_block(coll, group)
+    if b and b.where == "file":
+        return _noop(ctx, "group-", entry, f"分组 {code(entry)} 已经被 {_by(b.issue)} 屏蔽")
+    if b:
+        return _noop(ctx, "group-", entry,
+                     f"分组 {code(group)} 已经被 `config/keed.yml` 的 exclude_groups 排除（所有合集）")
+    line = block_line(entry, n)
+    append_line(ctx.root / BLOCKED_GROUPS_FILE, line, GROUPS_HEADER)
     n_feeds = sum(1 for subs in all_subscriptions(ctx).values() for s in subs
                   if s.collection == coll and s.group == group)
     cnt = recent_count(ctx, lambda it: it.get("collection") == coll and it.get("group") == group)
     return Result(
         f"🚫 已屏蔽分组 {code(entry)}（{n_feeds} 个源）。{_recent_line(cnt)}\n\n"
         f"写入 `{BLOCKED_GROUPS_FILE}`，明天的每日抓取起生效；重新打开这个 issue 即可撤销。",
-        close=True, message=f"订阅源：group- #{n} {one_line(entry)}")
+        close=True, message=f"订阅源：group- #{n} {one_line(entry)}",
+        effects=[{"op": "add_block", "file": BLOCKED_GROUPS_FILE, "line": line}])
 
 
-# ---------------------------------------------------------------- 撤销（重新打开已生效的命令 issue）
+# ---------------------------------------------------------------- 撤销（按效果记录逐条反做）
+
+HEADERS = {BLOCKED_FEEDS_FILE: FEEDS_HEADER, BLOCKED_GROUPS_FILE: GROUPS_HEADER}
+
+
+def _same_entry(file: str, a: str, b: str) -> bool:
+    return normalize_url(a) == normalize_url(b) if file == BLOCKED_FEEDS_FILE else a.lower() == b.lower()
+
 
 def undo(ctx: Ctx) -> Result:
+    """把这个 issue 效果记录里的改动倒序逐条反做，然后删掉它的记录。规则见 spec「撤销」。"""
     n = ctx.number
-    feeds = remove_block_lines(ctx.root / BLOCKED_FEEDS_FILE, lambda e, m: m == n)
-    groups = remove_block_lines(ctx.root / BLOCKED_GROUPS_FILE, lambda e, m: m == n)
-    outlines = remove_outlines(ctx.custom_path(), n)
-    if not (feeds or groups or outlines):   # 推送重试时发现已经被撤销了（例如并发的另一次运行）
-        return Result(f"ℹ️ #{n} 写入的配置已经不存在，无需撤销。", close=True)
-    done, kinds = [], []
-    for o in outlines:
-        done.append(f"从 `config/rss/CustomRSS.opml` 删除了订阅源 {code(o.get('title', ''))}（`{o.get('xmlUrl', '')}`）")
-        kinds.append(("feed+", o.get("title") or o.get("xmlUrl", "")))
-    for e, _ in feeds:
-        done.append(f"从 `{BLOCKED_FEEDS_FILE}` 删除了 `{e}`（解除屏蔽）")
-        kinds.append(("feed-", e))
-    for e, _ in groups:
-        done.append(f"从 `{BLOCKED_GROUPS_FILE}` 删除了 {code(e)}（解除屏蔽）")
-        kinds.append(("group-", e))
-    kind, what = kinds[0]
-    return Result(f"↩️ 已撤销 #{n}：\n\n" + "\n".join(f"- {d}" for d in done) + "\n\n明天的每日抓取起生效。",
-                  close=True, message=f"订阅源：撤销 {kind} #{n} {one_line(what)}")
+    data = read_effects(ctx.root)
+    if str(n) not in data:   # 推送重试时发现已经被并发的另一次运行撤销了
+        return Result(f"ℹ️ #{n} 已经撤销过，无需操作。", close=True, undone=True)
+    effects = data.pop(str(n))
+    done = [_undo_one(ctx, e, data) for e in reversed(effects)]
+    write_effects(ctx.root, data)
+    kind = ctx.cmd.kind if ctx.cmd else "命令"
+    what = one_line(ctx.cmd.arg if ctx.cmd else "")
+    if not effects:
+        body = f"ℹ️ #{n} 当时无需操作（没有改动任何配置），撤销也不需要改动。已标记为 `{UNDONE_LABEL}`。"
+    else:
+        body = (f"↩️ 已撤销 #{n}：\n\n" + "\n".join(f"- {d}" for d in done) +
+                f"\n\n明天的每日抓取起生效。已标记为 `{UNDONE_LABEL}`，再次重新打开这个 issue 会重新执行命令。")
+    return Result(body, close=True, message=f"订阅源：撤销 {kind} #{n} {what}", undone=True)
+
+
+def _undo_one(ctx: Ctx, e: dict, others: dict[str, list[dict]]) -> str:
+    """反做一条效果，返回说明。others 是其他 issue 的效果记录（可能被改：作废已经没有意义的恢复）。"""
+    n, op, file = ctx.number, e["op"], e.get("file", "")
+    path = ctx.root / file
+    if op == "add_outline":
+        url = e["attrs"].get("xmlUrl", "")
+        if remove_outlines(path, n, url):
+            return f"从 `{file}` 删除了订阅源 {code(e['attrs'].get('title', ''))}（`{url}`）"
+        return f"订阅源 `{url}` 已经不在 `{file}` 里，跳过"
+
+    entry, _ = parse_block_line(e["line"]) or (e["line"], None)
+    if op == "add_block":
+        if remove_block_lines(path, lambda x, m: m == n and _same_entry(file, x, entry), limit=1):
+            return f"从 `{file}` 删除了 {code(entry)}（解除屏蔽）"
+        # 这一行已经被后来的 issue（feed+ 解除屏蔽）删掉了：保持现状，并作废那个 issue 记录里的「恢复这一行」，
+        # 免得以后撤销它时把一个已撤销命令的屏蔽恢复出来
+        by = []
+        for k, effs in others.items():
+            for o in effs:
+                if o["op"] == "remove_block" and o.get("file") == file and not o.get("void") \
+                        and parse_block_line(o["line"]) == (entry, n):
+                    o["void"] = n
+                    by.append(f"#{k}")
+        if by:
+            return f"{code(entry)} 的屏蔽已经被 {'、'.join(by)} 解除，保持解除状态（以后撤销 {'、'.join(by)} 也不会再恢复这条屏蔽）"
+        return f"{code(entry)} 的屏蔽行已经不在 `{file}` 里（可能被手工删除），跳过"
+
+    if op == "remove_block":
+        if e.get("void"):
+            return f"不恢复 {code(entry)} 的屏蔽：它来自已经撤销的 #{e['void']}"
+        b = next(((x, m) for x, m in read_blocked_lines(path) if _same_entry(file, x, entry)), None)
+        if b:
+            return f"{code(entry)} 现在已经被 {_by(b[1])} 屏蔽，无需恢复"
+        append_line(path, e["line"], HEADERS.get(file, ""))
+        return f"恢复了 `{file}` 里的屏蔽行 `{e['line']}`"
+
+    return f"未知的效果 {code(op)}，跳过"
 
 
 # ---------------------------------------------------------------- 提交到 main
 
-CHANGED_PATHS = ("config/rss/CustomRSS.opml", BLOCKED_FEEDS_FILE, BLOCKED_GROUPS_FILE)
+BASE_PATHS = (BLOCKED_FEEDS_FILE, BLOCKED_GROUPS_FILE, EFFECTS_FILE)
 
 
 def commit_change(root: Path, change: Change, repo=None) -> Result:
@@ -626,8 +762,19 @@ def commit_change(root: Path, change: Change, repo=None) -> Result:
     return publish_with_retry(repo, step)
 
 
-class MainRepo(GitRepo):
-    """main 检出目录（工作流的仓库根）：拉取后直接对齐远端，只提交命令会改的文件（工作区里还检出了 data 分支）。"""
+def changed_paths(cfg: dict) -> tuple[str, ...]:
+    """命令会改的文件：屏蔽列表、效果记录，加上 config 里 CustomRSS 的 OPML。"""
+    return (custom_source(cfg)["file"], *BASE_PATHS)
 
-    def __init__(self, path: Path, remote: str = "origin", branch: str = "main"):
-        super().__init__(path, branch, remote, rebase=False, paths=CHANGED_PATHS)
+
+class MainRepo(GitRepo):
+    """main 检出目录（工作流的仓库根）：拉取后直接对齐远端，只提交命令会改的文件（工作区里还检出了 data 分支）。
+    cfg 不传时读 <path>/config/keed.yml 找 CustomRSS 的路径。"""
+
+    def __init__(self, path: Path, cfg: dict | None = None, remote: str = "origin", branch: str = "main"):
+        if cfg is None and (Path(path) / "config/keed.yml").exists():
+            from .config import load_config
+
+            cfg = load_config(Path(path) / "config/keed.yml")
+        paths = changed_paths(cfg) if cfg else BASE_PATHS
+        super().__init__(path, branch, remote, rebase=False, paths=paths)
