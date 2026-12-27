@@ -1,8 +1,8 @@
 """订阅源管理页（票 18）：docs/sources.json + docs/sources.html。
 
 列出全部 OPML 里的订阅源（包括被屏蔽的），带近 7 天篇数、精读次数、最近一次抓取状态和屏蔽状态。
-屏蔽列表文件（票 17 约定，机器维护）：config/blocked_feeds.txt、config/blocked_groups.txt，每行一条，
-`#` 后面是注释，行尾 `# #<issue>` 表示是哪个 issue 屏蔽的；文件不存在当作空列表。
+屏蔽列表文件（票 17 约定，机器维护）：config/blocked_feeds.txt、config/blocked_groups.txt，
+读取用 sources.read_blocked_lines（和抓取端共用一份解析），行尾 `# #<issue>` 表示是哪个 issue 屏蔽的。
 keed.yml 的 exclude_groups（只按分组名，不分合集）、exclude_feeds（URL 子串）也算屏蔽，issue 为 null。
 这里只读 OPML 和屏蔽列表，不改它们；去重规则与 sources.load_feeds 一致（被屏蔽的不占位，规范化 URL 相同的取先出现的）。
 """
@@ -17,31 +17,12 @@ from pathlib import Path
 
 from .fetch import FeedResult
 from .site import SCHEMA_VERSION, dump_json, feed_issue_base, html_page, load_json
-from .sources import parse_opml
+from .sources import BLOCKED_FEEDS_FILE, BLOCKED_GROUPS_FILE, parse_opml, read_blocked_lines
 from .util import normalize_url
 
-BLOCKED_FEEDS_FILE = "config/blocked_feeds.txt"
-BLOCKED_GROUPS_FILE = "config/blocked_groups.txt"
 WEEK_FILES = 7    # 近 7 天 = 最近 7 份 docs/feed/<日期>.json（含今天）
 READ_LOOKUP_DAYS = 30
 BATCH = 100       # 页面每批渲染多少行（1600 个源在手机上也不卡）
-
-
-def read_block_list(path: Path) -> list[tuple[str, int | None]]:
-    """[(值, issue 编号或 None)]。`#` 开头的整行、空行跳过；值后面空白 + `#` 起是注释，注释里第一个 `#数字` 是 issue。"""
-    out = []
-    try:
-        lines = Path(path).read_text(encoding="utf-8").splitlines()
-    except FileNotFoundError:
-        return out
-    for line in lines:
-        m = re.match(r"^(.*?)(?:(?:^|\s)#(.*))?$", line)
-        value = m.group(1).strip()
-        if not value:
-            continue
-        issue = re.search(r"#(\d+)", m.group(2) or "")
-        out.append((value, int(issue.group(1)) if issue else None))
-    return out
 
 
 def _pins(text: str) -> dict[str, str]:
@@ -91,11 +72,9 @@ def _read_counts(docs: Path, id_feed: dict[str, str]) -> dict[str, int]:
 
 def build_sources(docs: Path, cfg: dict, results: list[FeedResult], today: date, updated: str) -> dict:
     root = Path(cfg["_root"])
-    blocked_feeds = {normalize_url(v): n for v, n in read_block_list(root / BLOCKED_FEEDS_FILE)}
-    blocked_groups = {}
-    for v, n in read_block_list(root / BLOCKED_GROUPS_FILE):
-        coll, _, grp = v.partition("/")
-        blocked_groups[(coll.strip().lower(), grp.strip().lower())] = n
+    # 屏蔽列表的解析和匹配规则与 sources.load_feeds 一致（解析函数共用 sources.read_blocked_lines）
+    blocked_feeds = {normalize_url(v): n for v, n in read_blocked_lines(root / BLOCKED_FEEDS_FILE)}
+    blocked_groups = {v.lower(): n for v, n in read_blocked_lines(root / BLOCKED_GROUPS_FILE)}
     cfg_groups = {x.lower() for x in cfg.get("exclude_groups", [])}
     cfg_feeds = [x.lower() for x in cfg.get("exclude_feeds", [])]
     status = {normalize_url(r.feed.url): ("ok" if r.ok else (r.error or "失败")) for r in results}
@@ -108,7 +87,7 @@ def build_sources(docs: Path, cfg: dict, results: list[FeedResult], today: date,
             return {"by": "feed", "issue": blocked_feeds[key]}
         if any(x in f.url.lower() for x in cfg_feeds):
             return {"by": "feed", "issue": None}
-        gk = (f.collection.lower(), f.group.lower())
+        gk = f"{f.collection}/{f.group}".lower()
         if f.group and gk in blocked_groups:
             return {"by": "group", "issue": blocked_groups[gk]}
         if f.group.lower() in cfg_groups:
