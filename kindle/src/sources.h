@@ -118,6 +118,10 @@ struct JVal *sources_keed_parse_root(const char *body, size_t len, const char *f
 int sources_keed_id_ok(const char *id);
 /* 解析待读列表，条目 kind="keed"（id/title/source/time/url）；格式不对返回 -1，版本不对返回 KEED_ERR_VERSION */
 int sources_parse_keed_list(const char *body, size_t len, ItemList *out, char **err);
+/* keed: 票 16 已读列表：GET <站点根>/done.json?_t=…（防缓存）；解析规则同待读列表（共用 sources_keed_parse_root），
+ * 条目多一个关闭时间 closed（MM-DD HH:MM，放在 Item.label）；顺序保持 done.json 的（按关闭时间从新到旧） */
+void sources_build_keed_done_request(HttpRequest *req);
+int sources_parse_keed_done(const char *body, size_t len, ItemList *out, char **err);
 
 int sources_parse_page(const Feed *feed, const char *body, size_t len, const Cursor *cur,
                        ItemList *out, Cursor *next, int *has_more, char **err);

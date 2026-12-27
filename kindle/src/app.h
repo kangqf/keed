@@ -50,6 +50,7 @@ enum {
     ACT_OPEN_OFFLINE,     /* arg: index in offline list */
     ACT_OFFLINE_ALL,
     ACT_OPEN_KEED,        /* keed: 书架最上方「keed · 精读」卡片：拉取待读列表 */
+    ACT_KEED_TAB,         /* keed: 票 16 精读列表「待读 / 已读」标签，arg: 0 待读，1 已读 */
     ACT_QUIT
 };
 
@@ -124,6 +125,12 @@ typedef struct App {
     int offline_loaded;
 
     int keed_count; /* keed: 最近一次拉到的待读篇数，-1 表示本次运行还没同步过 */
+    /* keed: 票 16「待读 / 已读」标签。精读列表页里 items 是当前标签的列表，keed_other 是另一个标签的 */
+    int keed_done_count;  /* 已读篇数，-1 表示不可用（没同步过 / 拉取失败且没有缓存） */
+    int keed_tab;         /* 0 待读，1 已读；进入列表时默认 0 */
+    ItemList keed_other;
+    int keed_done_state;  /* 0 最新；1 拉取失败、显示缓存；2 拉取失败且没有缓存 */
+    char *keed_done_msg;  /* state 1：切到已读标签时的提示；state 2：已读空列表处的提示 */
 
     int channels_tab;
     int channels_page;
@@ -175,8 +182,13 @@ void app_set_now(App *a, long long epoch);
 /* 主循环周期调用：停留在目录页超过 10 分钟时静默重新请求最新列表（失败保留旧内容） */
 void app_tick(App *a);
 void app_reload_offline(App *a);
-/* keed: 书架精读卡片的副标题（未同步过：提示点按同步；同步过：待读 N 篇） */
+/* keed: 书架精读卡片的副标题（两个篇数都未知：提示点按同步；否则「待读 N · 已读 M」，未知的篇数显示 -） */
 void app_keed_card_sub(const App *a, char *buf, size_t cap);
+/* keed: 票 16 标签文字「待读 N」/「已读 M」（tab 0 / 1，篇数未知显示 -） */
+void app_keed_tab_label(const App *a, int tab, char *buf, size_t cap);
+/* keed: 票 16 精读列表当前标签是空列表时显示的提示（待读「待读列表是空的」、已读「还没有读完的文章」或
+ * 已读列表不可用的原因）；不是精读列表或列表不空返回 NULL */
+const char *app_keed_list_hint(const App *a);
 /* 待机唤醒：终止当前阅读/列表状态、清空已缓存列表与弹层，回到书架并整屏刷新 */
 void app_on_resume(App *a);
 

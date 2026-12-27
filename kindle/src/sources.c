@@ -273,6 +273,14 @@ void sources_build_keed_list_request(HttpRequest *req) {
     append_no_cache(req);
 }
 
+/* keed: 票 16 已读列表请求（和待读列表一样带防缓存参数） */
+void sources_build_keed_done_request(HttpRequest *req) {
+    memset(req, 0, sizeof(*req));
+    snprintf(req->method, sizeof(req->method), "GET");
+    snprintf(req->url, sizeof(req->url), "%s/done.json?_t=%lu", sources_keed_site(), cache_buster());
+    append_no_cache(req);
+}
+
 void sources_build_keed_article_request(const Item *item, HttpRequest *req) {
     memset(req, 0, sizeof(*req));
     snprintf(req->method, sizeof(req->method), "GET");
@@ -777,11 +785,12 @@ JVal *sources_keed_parse_root(const char *body, size_t len, const char *field, c
     return root;
 }
 
-/* keed: 待读列表 → 条目 kind="keed" */
-int sources_parse_keed_list(const char *body, size_t len, ItemList *out, char **err) {
+/* keed: 待读 / 已读列表 → 条目 kind="keed"；done 时多取关闭时间 closed 放进 label（票 16） */
+static int parse_keed_items(const char *body, size_t len, ItemList *out, char **err, int done) {
     const JVal *items;
     int rc;
-    JVal *root = sources_keed_parse_root(body, len, "items", "待读列表格式不正确", &items, &rc, err);
+    JVal *root = sources_keed_parse_root(body, len, "items", done ? "已读列表格式不正确" : "待读列表格式不正确",
+                                         &items, &rc, err);
     if (!root) return rc;
     for (size_t i = 0; i < json_len(items); i++) {
         const JVal *o = json_arr_get(items, i);
@@ -796,11 +805,22 @@ int sources_parse_keed_list(const char *body, size_t len, ItemList *out, char **
         it.source = keed_str(o, "source");
         it.time_text = keed_str(o, "time");
         it.url = keed_str(o, "url");
+        if (done) it.label = keed_str(o, "closed"); /* keed: 票 16 */
         it.rank = (int)i + 1;
         itemlist_push(out, it);
     }
     json_free(root);
     return 0;
+}
+
+/* keed: 待读列表 */
+int sources_parse_keed_list(const char *body, size_t len, ItemList *out, char **err) {
+    return parse_keed_items(body, len, out, err, 0);
+}
+
+/* keed: 票 16 已读列表 */
+int sources_parse_keed_done(const char *body, size_t len, ItemList *out, char **err) {
+    return parse_keed_items(body, len, out, err, 1);
 }
 
 /* ------------------------------------------------------------------ */

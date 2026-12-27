@@ -51,6 +51,13 @@ typedef struct {
     int n_keed_image;          /* 图片请求次数 */
     char keed_img_log[512];    /* 依次请求过的图片「<id>/<N>,」 */
     const char *tall_dir;      /* 运行时生成的大图所在目录（KEED_TALL_ID 的图片从这里取） */
+    /* keed: 票 16 已读列表 <站点根>/done.json?_t=…：0 = 样本 done.json（19ca3c4adbcf、14873bd9ffec）；
+     * 1 = 35a6018df9b8 刚读完排第一 + 样本 2 篇；2 = 52 篇（35a6018df9b8、样本 2 篇、d00000000004…d00000000052）；
+     * 3 = 空列表 */
+    int n_keed_done;           /* 已读列表请求次数 */
+    int keed_done_variant;
+    int keed_done_version;     /* 非 0 时把已读列表的 "v":1 换成 "v":N */
+    int keed_done_fail;        /* 非 0 时只让已读列表请求断网式失败 */
 } FakeCtx;
 
 /* keed: 跨端样本里票 13 新增的带图文章（待读列表第 1 篇） */
@@ -117,6 +124,57 @@ static char *keed_variant_list(int variant, size_t *len) {
     buf_puts(&b, "]}");
     *len = b.len;
     return buf_detach(&b);
+}
+
+static char *slurp(const char *dir, const char *name, size_t *len);
+static char *slurp_fixture_done(const FakeCtx *ctx, size_t *len) { return slurp(ctx->fixtures, "keed/done.json", len); }
+
+/* keed: 票 16 已读列表回放（形状照抄跨端样本 done.json） */
+static const char KEED_MOVED_DONE_ITEM[] =
+    "{\"id\":\"" KEED_IMG_ID "\",\"title\":\"" KEED_IMG_TITLE "\",\"source\":\"某安全公众号\","
+    "\"time\":\"12-27 22:40\",\"url\":\"https://mp.weixin.qq.com/s/KeedFixtureImg02\",\"issue\":44,"
+    "\"marked\":\"12-28 11:35\",\"closed\":\"12-29 08:30\"},";
+
+static char *replace_once(const char *src, const char *from, const char *to, size_t *out_len);
+
+static char *keed_done_list(const FakeCtx *ctx, size_t *len) {
+    char *fixture = slurp_fixture_done(ctx, len);
+    if (!fixture || ctx->keed_done_variant == 0) return fixture;
+    if (ctx->keed_done_variant == 3) {
+        free(fixture);
+        char *e = xstrdup("{\"v\":1,\"updated\":\"2026-12-29 08:40\",\"items\":[]}");
+        *len = strlen(e);
+        return e;
+    }
+    Buf b;
+    buf_init(&b);
+    buf_puts(&b, "\"items\":[");
+    buf_puts(&b, KEED_MOVED_DONE_ITEM);
+    char *out = replace_once(fixture, "\"items\":[", b.s, len);
+    buf_free(&b);
+    free(fixture);
+    if (ctx->keed_done_variant == 2) {
+        buf_init(&b);
+        for (int i = 4; i <= 52; i++)
+            buf_printf(&b, ",{\"id\":\"d%011d\",\"title\":\"已读第 %d 篇\",\"source\":\"Blog A\",\"time\":\"12-20 08:00\","
+                           "\"url\":\"https://blog-a.example.com/p/done-%d\",\"issue\":%d,\"marked\":\"12-20 09:00\","
+                           "\"closed\":\"12-21 09:00\"}",
+                       i, i, i, 100 + i);
+        buf_puts(&b, "]}");
+        size_t n2 = 0;
+        char *tail = strstr(out, "]}");
+        if (tail) *tail = '\0';
+        Buf all;
+        buf_init(&all);
+        buf_puts(&all, out);
+        buf_puts(&all, b.s);
+        buf_free(&b);
+        free(out);
+        n2 = all.len;
+        *len = n2;
+        return buf_detach(&all);
+    }
+    return out;
 }
 
 typedef struct {
@@ -194,7 +252,31 @@ static int fake_fetch(void *vctx, const HttpRequest *req, FetchResp *resp) {
         if (req->headers[hi] && strcmp(req->headers[hi], "Cache-Control: no-cache") == 0)
             ctx->no_cache_seen = 1;
     char keed_name[256];
-    if (strncmp(req->url, KEED_ROOT "/reading.json?", strlen(KEED_ROOT "/reading.json?")) == 0) {
+    if (strncmp(req->url, KEED_ROOT "/done.json?", strlen(KEED_ROOT "/done.json?")) == 0) {
+        /* keed: 票 16 已读列表 */
+        ctx->n_keed_done++;
+        if (ctx->keed_done_fail) {
+            resp->error = xstrdup("模拟断网");
+            return -1;
+        }
+        size_t dl = 0;
+        char *list = keed_done_list(ctx, &dl);
+        if (list && ctx->keed_done_version) {
+            char vv[16];
+            snprintf(vv, sizeof(vv), "\"v\":%d", ctx->keed_done_version);
+            char *bumped = replace_once(list, "\"v\":1", vv, &dl);
+            free(list);
+            list = bumped;
+        }
+        if (!list) {
+            resp->error = xstrdup("夹具读取失败");
+            return -1;
+        }
+        resp->status = 200;
+        resp->body = list;
+        resp->len = dl;
+        return 0;
+    } else if (strncmp(req->url, KEED_ROOT "/reading.json?", strlen(KEED_ROOT "/reading.json?")) == 0) {
         ctx->n_keed_list++;
         snprintf(ctx->last_keed_list_url, sizeof(ctx->last_keed_list_url), "%s", req->url);
         size_t ll = 0;
@@ -425,15 +507,19 @@ static int app_hu_of(const App *a) {
 }
 
 /* 目录页每页行数与行心坐标（与 app.c 的布局一致，仅用于测试中定位点击坐标） */
+/* keed: 票 16 精读列表多一行「待读 / 已读」标签，列表从 KEED_LIST_TOP 开始 */
+#define KEED_LIST_TOP 124
+static int list_top_of(const App *a) { return a->feed && a->feed->mode == FEED_KEED ? KEED_LIST_TOP : 66; }
+
 static int list_row_h(const App *a) {
-    int row_h = (app_hu_of(a) - 64 - 66 - 4) / 10;
+    int row_h = (app_hu_of(a) - 64 - list_top_of(a) - 4) / 10;
     if (row_h < 40) row_h = 40;
     return row_h;
 }
 
 static float row_center_y(const App *a, int k) {
     int rh = list_row_h(a);
-    return (float)(66 + 2 + k * rh) + (float)rh / 2.0f;
+    return (float)(list_top_of(a) + 2 + k * rh) + (float)rh / 2.0f;
 }
 
 /* 统一「字体设置」面板布局（与 app.c draw_settings_* 一致，用于定位点击坐标） */
@@ -730,6 +816,73 @@ static int image_block_drawn_as_text(const App *a, const RLine *ln) {
 
 static int hit_overlap(const Hit *p, const Hit *q) {
     return p->x < q->x + q->w && q->x < p->x + p->w && p->y < q->y + q->h && q->y < p->y + p->h;
+}
+
+/* keed: 票 16 第 tab 个标签（0 待读 / 1 已读）的点击区（像素）；没有返回 0 */
+static int keed_tab_hit(const App *a, int tab, Hit *out) {
+    for (int i = 0; i < a->nhits; i++)
+        if (a->hits[i].action == ACT_KEED_TAB && a->hits[i].arg == tab) {
+            *out = a->hits[i];
+            return 1;
+        }
+    return 0;
+}
+
+/* keed: 点第 tab 个标签 */
+static void tap_keed_tab(App *a, PreviewCtx *pc, const char *label, int tab) {
+    Hit h;
+    if (!keed_tab_hit(a, tab, &h)) {
+        fprintf(stderr, "  找不到精读标签 %d\n", tab);
+        return;
+    }
+    tap_u(a, pc, label, ((float)h.x + (float)h.w / 2.0f) / a->ui.s, ((float)h.y + (float)h.h / 2.0f) / a->ui.s);
+}
+
+/* keed: 标签画成「选中」样式（黑粗边：边框顶边往下第 2 行像素仍是墨色）返回 1；灰细边返回 0；没有标签返回 -1 */
+static int keed_tab_selected(const App *a, int tab) {
+    Hit h;
+    if (!keed_tab_hit(a, tab, &h)) return -1;
+    return canvas_at(a, h.x + h.w / 2, h.y + 1) < 128 ? 1 : 0;
+}
+
+/* keed: 票 16 精读列表布局：所有点击区不出屏、互不重叠；2 个标签；标签行在「返回 / 更新时间」那一行下面、
+ * 列表第一行上面；列表不压翻页栏。返回失败原因（NULL 表示通过） */
+static const char *keed_list_layout_problem(const App *a) {
+    int tabs = 0, tab_top = 1 << 30, tab_bottom = 0, bar_bottom = 0, rows = 0, row_top = 1 << 30, row_bottom = 0;
+    for (int i = 0; i < a->nhits; i++) {
+        const Hit *h = &a->hits[i];
+        if (h->x < 0 || h->y < 0 || h->x + h->w > a->canvas.w || h->y + h->h > a->canvas.h) return "点击区超出屏幕";
+        for (int k = i + 1; k < a->nhits; k++)
+            if (hit_overlap(h, &a->hits[k])) return "点击区重叠";
+        if (h->action == ACT_KEED_TAB) {
+            tabs++;
+            if (h->y < tab_top) tab_top = h->y;
+            if (h->y + h->h > tab_bottom) tab_bottom = h->y + h->h;
+        } else if (h->action == ACT_BACK || h->action == ACT_LIST_REFRESH) {
+            if (h->y + h->h > bar_bottom) bar_bottom = h->y + h->h;
+        } else if (h->action == ACT_LIST_ROW) {
+            rows++;
+            if (h->y < row_top) row_top = h->y;
+            if (h->y + h->h > row_bottom) row_bottom = h->y + h->h;
+        }
+    }
+    if (tabs != 2) return "应有「待读」「已读」2 个标签";
+    if (bar_bottom == 0) return "没有返回 / 更新时间点击区";
+    if (tab_top < bar_bottom || tab_top < (int)lroundf(64.0f * a->ui.s)) return "标签行和更新时间那一行重叠";
+    if (rows > 0 && row_top < tab_bottom) return "标签行和列表重叠";
+    if (rows > 0 && row_bottom > (int)lroundf((float)(app_hu_of(a) - 64) * a->ui.s)) return "列表压到翻页栏";
+    return NULL;
+}
+
+/* keed: 票 16 直接往缓存里放一篇（可带一个图片目录），用来检查保留规则 */
+static void keed_seed_article(const char *home, const char *id, int with_image) {
+    keed_cache_save_article(home, id, "{\"v\":1,\"paras\":[\"p\"]}", 22);
+    if (!with_image) return;
+    char dir[700], f[760];
+    snprintf(dir, sizeof(dir), "%s/keed/a/%s", home, id);
+    mkdir_p(dir);
+    snprintf(f, sizeof(f), "%s/1.png", dir);
+    write_file(f, "png", 3);
 }
 
 /* keed: 书架布局：所有点击区都在屏幕内且互不重叠；5 张卡片（keed 在最上）；离线区点击区全部在卡片下方。
@@ -1390,7 +1543,7 @@ int main(int argc, char **argv) {
               "预览屏书架：5 张卡片 + 离线区标题行与 1 篇离线文章，点击区不重叠、不出屏");
         app_keed_card_sub(&app, sub, sizeof(sub));
         CHECK(strcmp(sub, "安全资讯精读 · 点按同步待读列表") == 0, "keed 卡片未同步时不显示篇数");
-        CHECK(fake.n_keed_list == 0, "书架不预取待读列表");
+        CHECK(fake.n_keed_list == 0 && fake.n_keed_done == 0, "书架不预取待读 / 已读列表");
 
         pc.modal_log[0] = '\0';
         tap_u(&app, &pc, "keed_sync", 300, HOME_CARD_CY(0));
@@ -1580,11 +1733,43 @@ int main(int argc, char **argv) {
 
         tap_u(&app, &pc, "keed_list_back", 80, 30);
         CHECK(app.screen == SCREEN_LIST && app.items.n == 4, "阅读页返回待读列表");
+
+        /* keed: 票 16「待读 / 已读」标签：进入时默认待读；已读只同步列表；切换标签不联网 */
+        {
+            char tl[64];
+            CHECK(app.keed_tab == 0, "进入精读列表默认是「待读」标签");
+            CHECK(fake.n_keed_done == 1 && keed_cache_done_count(home) == 2,
+                  "进入时同时拉取 1 次已读列表并保存到本地（2 篇）");
+            CHECK(!keed_cache_has_article(home, "19ca3c4adbcf") && !keed_cache_has_article(home, "14873bd9ffec"),
+                  "已读文章只同步列表，不预下载全文");
+            app_keed_tab_label(&app, 0, tl, sizeof(tl));
+            CHECK(strcmp(tl, "待读 4") == 0, "待读标签显示篇数「待读 4」");
+            app_keed_tab_label(&app, 1, tl, sizeof(tl));
+            CHECK(strcmp(tl, "已读 2") == 0, "已读标签显示篇数「已读 2」");
+            CHECK(keed_tab_selected(&app, 0) == 1 && keed_tab_selected(&app, 1) == 0,
+                  "待读标签是选中样式（黑粗边），已读标签是灰细边");
+            int reqs = fake.requests;
+            pc.capture = 1;
+            tap_keed_tab(&app, &pc, "keed_done_tab", 1);
+            CHECK(app.screen == SCREEN_LIST && app.keed_tab == 1 && app.items.n == 2 &&
+                      strcmp(app.items.v[0].id, "19ca3c4adbcf") == 0 && strcmp(app.items.v[1].id, "14873bd9ffec") == 0,
+                  "点「已读」显示已读列表 2 篇（按关闭时间从新到旧）");
+            CHECK(app.items.n == 2 && app.items.v[0].label && strcmp(app.items.v[0].label, "12-28 10:45") == 0,
+                  "已读条目带关闭时间");
+            CHECK(keed_tab_selected(&app, 1) == 1 && keed_tab_selected(&app, 0) == 0, "切换后已读标签变成黑粗边、待读变成灰细边");
+            CHECK(fake.requests == reqs, "切换标签不联网");
+            CHECK(app_keed_list_hint(&app) == NULL, "已读列表有内容时不显示空列表提示");
+            pc.capture = 0;
+            tap_keed_tab(&app, &pc, "keed_todo_tab_back", 0);
+            CHECK(app.keed_tab == 0 && app.items.n == 4 && strcmp(app.items.v[0].id, KEED_IMG_ID) == 0 &&
+                      fake.requests == reqs,
+                  "切回「待读」显示待读列表 4 篇，不联网");
+        }
         pc.capture = 1;
         tap_u(&app, &pc, "home_keed_count", 80, 30);
         CHECK(app.screen == SCREEN_HOME, "待读列表返回书架");
         app_keed_card_sub(&app, sub, sizeof(sub));
-        CHECK(strcmp(sub, "待读 4 篇 · 安全资讯精读") == 0, "书架 keed 卡片显示待读 4 篇");
+        CHECK(strcmp(sub, "待读 4 · 已读 2") == 0, "书架 keed 卡片显示「待读 4 · 已读 2」");
 
         /* keed: 票 14 断网：待读列表、全文和图片都从本地缓存来，图片照常显示，不发图片请求 */
         {
@@ -1693,7 +1878,7 @@ int main(int argc, char **argv) {
             app_init(&boot, CANVAS_W, CANVAS_H, font, home, fake_fetch, &fake, noop);
             app_start(&boot);
             app_keed_card_sub(&boot, sub, sizeof(sub));
-            CHECK(strcmp(sub, "待读 3 篇 · 安全资讯精读") == 0, "启动时书架 keed 卡片从缓存读出待读 3 篇");
+            CHECK(strcmp(sub, "待读 3 · 已读 2") == 0, "启动时书架 keed 卡片从缓存读出「待读 3 · 已读 2」");
             CHECK(fake.requests == req_before, "启动读缓存篇数不发网络请求");
             app_free(&boot);
         }
@@ -1717,8 +1902,8 @@ int main(int argc, char **argv) {
         tap_u(&app, &pc, "keed_offline_back", 80, 30);
         tap_u(&app, &pc, "keed_offline_home", 80, 30);
         app_keed_card_sub(&app, sub, sizeof(sub));
-        CHECK(app.screen == SCREEN_HOME && strcmp(sub, "待读 3 篇 · 安全资讯精读") == 0,
-              "断网回到书架，卡片显示缓存中的 3 篇");
+        CHECK(app.screen == SCREEN_HOME && strcmp(sub, "待读 3 · 已读 2") == 0,
+              "断网回到书架，卡片显示缓存中的篇数「待读 3 · 已读 2」");
         CHECK(keed_cache_count(home) == 3 && keed_cache_has_article(home, KEED_NEW_ID),
               "断网不改动缓存");
         fake.fail_all = 0;
@@ -1738,7 +1923,7 @@ int main(int argc, char **argv) {
         pc.capture = 0;
         tap_u(&app, &pc, "keed_version_close", 300, 450);
         app_keed_card_sub(&app, sub, sizeof(sub));
-        CHECK(app.modal == 0 && app.screen == SCREEN_HOME && strcmp(sub, "待读 3 篇 · 安全资讯精读") == 0,
+        CHECK(app.modal == 0 && app.screen == SCREEN_HOME && strcmp(sub, "待读 3 · 已读 2") == 0,
               "关闭提示后书架正常，卡片篇数不变");
         fake.keed_list_version = 0;
 
@@ -1936,6 +2121,243 @@ int main(int argc, char **argv) {
         CHECK(noff >= 2, "600×800 书架离线区保留标题行和至少一个入口（条目或「查看全部」）");
         app_free(&small);
         free(ps.prev_px);
+    }
+
+    /* keed: 10d. 票 16 已读标签：已读文章第一次打开时下载全文和图片、之后断网可看；done.json 失败 / 版本不兼容
+     * 只影响已读标签；缓存保留规则（待读全部 ∪ 已读最新 50 篇，两个列表都可信时才清理）；刷新作用于当前标签；
+     * 600×800 下标签行不和列表、更新时间那一行重叠 */
+    {
+        char h3[512];
+        snprintf(h3, sizeof(h3), "%s-done", home);
+        mkdir_p(h3);
+        PreviewCtx pd;
+        memset(&pd, 0, sizeof(pd));
+        pd.outdir = outdir;
+        pd.seq = 210;
+        DisplayHooks dh;
+        memset(&dh, 0, sizeof(dh));
+        dh.present = present_hook;
+        dh.ctx = &pd;
+        App kd;
+        app_init(&kd, CANVAS_W, CANVAS_H, font, h3, fake_fetch, &fake, dh);
+        app_start(&kd);
+        char sub[128], tl[64];
+        const char *hint;
+        fake.keed_list_variant = 0;
+        fake.keed_done_variant = 0;
+
+        /* done.json 版本不兼容、本地也没有已读缓存：待读照常；已读标签显示升级提示；不清理缓存 */
+        keed_seed_article(h3, "xxxxxxxxxxxx", 1);
+        fake.keed_done_version = 2;
+        tap_u(&kd, &pd, "done_v2_sync", 300, HOME_CARD_CY(0));
+        CHECK(kd.screen == SCREEN_LIST && kd.modal == 0 && kd.keed_tab == 0 && kd.items.n == 4 &&
+                  keed_cache_has_article(h3, KEED_IMG_ID) && keed_cache_has_image(h3, KEED_IMG_ID, 2),
+              "done.json 版本不兼容：待读标签照常同步全文和图片并显示 4 篇");
+        CHECK(keed_cache_done_count(h3) == -1, "版本不兼容的已读列表不写进缓存");
+        CHECK(keed_cache_has_article(h3, "xxxxxxxxxxxx"), "已读列表拿不到时不清理缓存");
+        app_keed_tab_label(&kd, 1, tl, sizeof(tl));
+        CHECK(strcmp(tl, "已读 -") == 0, "已读列表不可用时标签显示「已读 -」");
+        tap_keed_tab(&kd, &pd, "done_v2_tab", 1);
+        hint = app_keed_list_hint(&kd);
+        CHECK(kd.keed_tab == 1 && kd.items.n == 0 && hint && strcmp(hint, "数据版本不兼容，请升级") == 0,
+              "已读标签显示「数据版本不兼容，请升级」");
+        tap_keed_tab(&kd, &pd, "done_v2_todo", 0);
+        CHECK(kd.keed_tab == 0 && kd.items.n == 4 && app_keed_list_hint(&kd) == NULL, "切回待读照常显示 4 篇");
+        tap_u(&kd, &pd, "done_v2_home", 80, 30);
+        app_keed_card_sub(&kd, sub, sizeof(sub));
+        CHECK(kd.screen == SCREEN_HOME && strcmp(sub, "待读 4 · 已读 -") == 0, "书架卡片「待读 4 · 已读 -」");
+        fake.keed_done_version = 0;
+
+        /* done.json 拉取失败、没有缓存：已读标签提示加载失败；待读不受影响 */
+        fake.keed_done_fail = 1;
+        tap_u(&kd, &pd, "done_fail_sync", 300, HOME_CARD_CY(0));
+        tap_keed_tab(&kd, &pd, "done_fail_tab", 1);
+        hint = app_keed_list_hint(&kd);
+        CHECK(kd.screen == SCREEN_LIST && kd.keed_tab == 1 && kd.items.n == 0 && hint &&
+                  strstr(hint, "已读列表加载失败") == hint && strstr(hint, "模拟断网") != NULL,
+              "done.json 拉取失败且没有缓存：已读标签提示加载失败及原因");
+        CHECK(kd.keed_other.n == 4 && keed_cache_has_article(h3, "xxxxxxxxxxxx"), "待读不受影响；仍不清理缓存");
+        tap_u(&kd, &pd, "done_fail_home", 80, 30);
+        fake.keed_done_fail = 0;
+
+        /* 两个列表都拿到：已读列表保存，不在任何列表里的被清理 */
+        int done_before = fake.n_keed_done;
+        char xdir[600];
+        snprintf(xdir, sizeof(xdir), "%s/keed/a/xxxxxxxxxxxx", h3);
+        tap_u(&kd, &pd, "done_ok_sync", 300, HOME_CARD_CY(0));
+        CHECK(kd.screen == SCREEN_LIST && kd.keed_tab == 0 && fake.n_keed_done == done_before + 1 &&
+                  keed_cache_done_count(h3) == 2,
+              "两个列表都拿到：已读列表保存到本地，进入时停在待读标签");
+        CHECK(!keed_cache_has_article(h3, "xxxxxxxxxxxx") && !file_exists(xdir),
+              "保留规则：两个列表都拿到后才清理，不在任何列表里的全文和图片目录被删除");
+
+        /* 已读文章第一次打开：现场下载全文，接着下载它的图片；之后读缓存 */
+        tap_keed_tab(&kd, &pd, "done_ok_tab", 1);
+        int art_before = fake.n_keed_article;
+        fake.keed_ids[0] = '\0';
+        fake.keed_img_log[0] = '\0';
+        tap_u(&kd, &pd, "done_open_first", 300, row_center_y(&kd, 1));
+        CHECK(kd.screen == SCREEN_READER && kd.rdoc.title && strcmp(kd.rdoc.title, "某家用路由器固件调试后门分析") == 0 &&
+                  fake.n_keed_article == art_before + 1 && strcmp(fake.keed_ids, "14873bd9ffec,") == 0,
+              "已读文章第一次打开：现场下载全文");
+        CHECK(strcmp(fake.keed_img_log, "14873bd9ffec/1,") == 0 && keed_cache_has_article(h3, "14873bd9ffec") &&
+                  keed_cache_has_image(h3, "14873bd9ffec", 1) && reader_image_page(&kd, 1, NULL) >= 0,
+              "接着下载这篇的图片并缓存，图排进阅读页");
+        tap_u(&kd, &pd, "done_open_back", 80, 30);
+        CHECK(kd.screen == SCREEN_LIST && kd.keed_tab == 1 && kd.items.n == 2, "阅读页返回仍在已读标签");
+        art_before = fake.n_keed_article;
+        tap_u(&kd, &pd, "done_open_again", 300, row_center_y(&kd, 1));
+        CHECK(kd.screen == SCREEN_READER && fake.n_keed_article == art_before, "再次打开已读文章读缓存，不再请求全文");
+        tap_u(&kd, &pd, "done_open_again_back", 80, 30);
+
+        /* 在已读标签点更新时间：35a6018df9b8 读完（从待读移到已读），cf2293cd6388 移出待读且不在已读 */
+        fake.keed_list_variant = 1;
+        fake.keed_done_variant = 1;
+        int list_before = fake.n_keed_list;
+        done_before = fake.n_keed_done;
+        tap_u(&kd, &pd, "done_refresh", 470, 31);
+        CHECK(kd.screen == SCREEN_LIST && kd.keed_tab == 1 && fake.n_keed_list == list_before + 1 &&
+                  fake.n_keed_done == done_before + 1 && kd.list_updated[0] != '\0',
+              "在已读标签点更新时间：重新同步，仍停在已读标签");
+        CHECK(kd.items.n == 3 && strcmp(kd.items.v[0].id, KEED_IMG_ID) == 0 && kd.keed_other.n == 3,
+              "已读标签显示最新的已读列表（刚读完的排第一，共 3 篇）");
+        CHECK(keed_cache_has_article(h3, KEED_IMG_ID) && keed_cache_has_image(h3, KEED_IMG_ID, 1) &&
+                  keed_cache_has_image(h3, KEED_IMG_ID, 2),
+              "保留规则：从待读移到已读的文章，全文和图片缓存都还在");
+        CHECK(!keed_cache_has_article(h3, "cf2293cd6388"), "保留规则：移出待读、也不在已读里的被删除");
+        CHECK(keed_cache_has_article(h3, "14873bd9ffec") && keed_cache_has_image(h3, "14873bd9ffec", 1),
+              "打开过的已读文章缓存保留");
+
+        /* 停在已读标签 10 分钟自动刷新：已读变成 52 篇；第 51 篇以后的缓存被删除 */
+        keed_seed_article(h3, "d00000000050", 1);
+        keed_seed_article(h3, "d00000000051", 1);
+        keed_seed_article(h3, "d00000000052", 0);
+        fake.keed_done_variant = 2;
+        art_before = fake.n_keed_article;
+        {
+            long long base = (long long)time(NULL);
+            app_set_now(&kd, base);
+            app_tick(&kd);
+            CHECK(kd.items.n == 3, "已读标签 10 分钟内不自动刷新");
+            app_set_now(&kd, base + 601);
+            app_tick(&kd);
+            app_set_now(&kd, 0);
+        }
+        CHECK(kd.screen == SCREEN_LIST && kd.keed_tab == 1 && kd.items.n == 52 &&
+                  strcmp(kd.items.v[51].id, "d00000000052") == 0,
+              "停在已读标签 10 分钟自动刷新：仍在已读标签，显示最新的 52 篇");
+        CHECK(fake.n_keed_article == art_before, "已读列表只同步列表，不预下载已读全文");
+        {
+            char d51[600];
+            snprintf(d51, sizeof(d51), "%s/keed/a/d00000000051", h3);
+            CHECK(keed_cache_has_article(h3, "d00000000050") && keed_cache_has_image(h3, "d00000000050", 1),
+                  "保留规则：已读第 50 篇的缓存保留");
+            CHECK(!keed_cache_has_article(h3, "d00000000051") && !file_exists(d51) &&
+                      !keed_cache_has_article(h3, "d00000000052"),
+                  "保留规则：已读第 51 篇以后的全文和图片目录被删除");
+        }
+        app_keed_tab_label(&kd, 1, tl, sizeof(tl));
+        CHECK(strcmp(tl, "已读 52") == 0, "自动刷新后已读标签篇数跟着变");
+        tap_u(&kd, &pd, "done_tick_home", 80, 30);
+        app_keed_card_sub(&kd, sub, sizeof(sub));
+        CHECK(strcmp(sub, "待读 3 · 已读 52") == 0, "书架卡片「待读 3 · 已读 52」");
+
+        /* 断网：两个标签都显示缓存；打开过的已读文章断网也能看 */
+        fake.fail_all = 1;
+        int img_before = fake.n_keed_image;
+        art_before = fake.n_keed_article;
+        tap_u(&kd, &pd, "done_offline_sync", 300, HOME_CARD_CY(0));
+        CHECK(kd.screen == SCREEN_LIST && kd.keed_tab == 0 && kd.items.n == 3, "断网进入：待读显示缓存的 3 篇");
+        pd.capture = 1;
+        tap_keed_tab(&kd, &pd, "keed_done_offline", 1);
+        pd.capture = 0;
+        CHECK(kd.keed_tab == 1 && kd.items.n == 52 && strcmp(kd.items.v[0].id, KEED_IMG_ID) == 0 && kd.toast &&
+                  strcmp(kd.toast, "未能更新，显示上次同步的已读列表") == 0,
+              "断网切到已读：显示缓存的 52 篇，并提示是上次同步的列表");
+        tap_u(&kd, &pd, "done_offline_open", 300, row_center_y(&kd, 2));
+        CHECK(kd.screen == SCREEN_READER && kd.rdoc.title && strcmp(kd.rdoc.title, "某家用路由器固件调试后门分析") == 0 &&
+                  reader_image_page(&kd, 1, NULL) >= 0,
+              "断网再次打开已读文章：全文和图片都从缓存来");
+        tap_u(&kd, &pd, "done_offline_back", 80, 30);
+        tap_u(&kd, &pd, "done_offline_moved", 300, row_center_y(&kd, 0));
+        CHECK(kd.screen == SCREEN_READER && kd.rdoc.title && strcmp(kd.rdoc.title, KEED_IMG_TITLE) == 0 &&
+                  reader_image_page(&kd, 1, NULL) >= 0,
+              "断网打开刚从待读移到已读的文章：用的是它当待读时的缓存");
+        CHECK(fake.n_keed_article == art_before && fake.n_keed_image == img_before, "断网看已读文章不发全文和图片请求");
+        CHECK(keed_cache_has_article(h3, "d00000000050") && keed_cache_has_article(h3, "14873bd9ffec"),
+              "断网（两个列表都来自缓存）不误删缓存");
+        tap_u(&kd, &pd, "done_offline_list", 80, 30);
+        tap_u(&kd, &pd, "done_offline_home", 80, 30);
+        fake.fail_all = 0;
+
+        /* 只有 done.json 拉取失败、待读拿到最新：已读显示缓存，不清理 */
+        keed_seed_article(h3, "yyyyyyyyyyyy", 0);
+        fake.keed_done_fail = 1;
+        fake.keed_list_variant = 0;
+        tap_u(&kd, &pd, "done_fail2_sync", 300, HOME_CARD_CY(0));
+        CHECK(kd.screen == SCREEN_LIST && kd.keed_tab == 0 && kd.items.n == 4 && kd.list_updated[0] != '\0',
+              "只有 done.json 失败：待读照常显示最新的 4 篇");
+        CHECK(keed_cache_has_article(h3, "yyyyyyyyyyyy") && keed_cache_has_article(h3, "d00000000050"),
+              "只有已读列表拉取失败：不清理缓存（避免误删）");
+        tap_keed_tab(&kd, &pd, "done_fail2_tab", 1);
+        CHECK(kd.keed_tab == 1 && kd.items.n == 52 && kd.toast && strcmp(kd.toast, "未能更新，显示上次同步的已读列表") == 0,
+              "已读标签显示缓存的 52 篇并提示");
+        tap_u(&kd, &pd, "done_fail2_home", 80, 30);
+        fake.keed_done_fail = 0;
+
+        /* done.json 版本不兼容、有缓存：已读显示缓存并提示升级 */
+        fake.keed_done_version = 2;
+        tap_u(&kd, &pd, "done_v2b_sync", 300, HOME_CARD_CY(0));
+        tap_keed_tab(&kd, &pd, "done_v2b_tab", 1);
+        CHECK(kd.screen == SCREEN_LIST && kd.keed_tab == 1 && kd.items.n == 52 && kd.toast &&
+                  strstr(kd.toast, "数据版本不兼容") != NULL,
+              "done.json 版本不兼容但有缓存：已读显示缓存的列表并提示升级");
+        tap_u(&kd, &pd, "done_v2b_home", 80, 30);
+        fake.keed_done_version = 0;
+
+        /* 已读列表是空的：提示「还没有读完的文章」 */
+        fake.keed_done_variant = 3;
+        tap_u(&kd, &pd, "done_empty_sync", 300, HOME_CARD_CY(0));
+        tap_keed_tab(&kd, &pd, "done_empty_tab", 1);
+        hint = app_keed_list_hint(&kd);
+        app_keed_tab_label(&kd, 1, tl, sizeof(tl));
+        CHECK(kd.keed_tab == 1 && kd.items.n == 0 && hint && strcmp(hint, "还没有读完的文章") == 0 &&
+                  strcmp(tl, "已读 0") == 0,
+              "已读列表为空：标签「已读 0」，列表处提示「还没有读完的文章」");
+        tap_u(&kd, &pd, "done_empty_home", 80, 30);
+
+        /* 600×800 设计单位（缩放 1.0）：标签行不和列表、更新时间那一行重叠 */
+        fake.keed_done_variant = 2;
+        {
+            PreviewCtx ps;
+            memset(&ps, 0, sizeof(ps));
+            ps.outdir = outdir;
+            DisplayHooks sh;
+            memset(&sh, 0, sizeof(sh));
+            sh.present = present_hook;
+            sh.ctx = &ps;
+            App small;
+            app_init(&small, 600, 800, font, h3, fake_fetch, &fake, sh);
+            app_start(&small);
+            tap_u(&small, &ps, "keed_list_600x800", 300, HOME_CARD_CY(0));
+            const char *prob = keed_list_layout_problem(&small);
+            if (prob) fprintf(stderr, "  600x800 精读列表布局：%s\n", prob);
+            int rows = 0;
+            for (int i = 0; i < small.nhits; i++) rows += small.hits[i].action == ACT_LIST_ROW;
+            tap_keed_tab(&small, &ps, "keed_done_600x800", 1);
+            const char *prob2 = keed_list_layout_problem(&small);
+            if (prob2) fprintf(stderr, "  600x800 已读列表布局：%s\n", prob2);
+            int rows2 = 0;
+            for (int i = 0; i < small.nhits; i++) rows2 += small.hits[i].action == ACT_LIST_ROW;
+            CHECK(small.screen == SCREEN_LIST && prob == NULL && prob2 == NULL && rows == 4 && rows2 == 10,
+                  "600×800：标签行在返回 / 更新时间那一行和列表之间，点击区不重叠、不出屏，已读满页 10 行不压翻页栏");
+            app_free(&small);
+            free(ps.prev_px);
+        }
+        fake.keed_done_variant = 0;
+        fake.keed_list_variant = 0;
+        app_free(&kd);
+        free(pd.prev_px);
     }
 
     CHECK(pc.full_frames == 0 && pc.last_full == 0,

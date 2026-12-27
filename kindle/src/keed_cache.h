@@ -15,6 +15,10 @@ int keed_cache_save_list(const char *home, const char *body, size_t len);
 char *keed_cache_load_list(const char *home, size_t *len);
 /* 缓存列表的篇数（启动时给书架卡片用）；没有缓存、格式不对或版本不兼容返回 -1 */
 int keed_cache_count(const char *home);
+/* keed: 票 16 已读列表缓存 <home>/keed/done.json（最近一次拉到的 done.json 原文），接口同待读列表 */
+int keed_cache_save_done_list(const char *home, const char *body, size_t len);
+char *keed_cache_load_done_list(const char *home, size_t *len);
+int keed_cache_done_count(const char *home);
 
 /* 全文：id 不合法时一律失败 / 不存在 */
 int keed_cache_has_article(const char *home, const char *id);
@@ -22,6 +26,11 @@ int keed_cache_save_article(const char *home, const char *id, const char *body, 
 char *keed_cache_load_article(const char *home, const char *id, size_t *len);
 /* 删除 keep 里没有的全文缓存和它的图片目录 <id>/（以及残留的临时文件），返回删掉的篇数 */
 int keed_cache_prune(const char *home, const ItemList *keep);
+/* keed: 票 16 缓存保留规则：保留「todo 全部 ∪ done 的前 KEED_DONE_CACHE_MAX 篇」的全文和图片目录，其余删掉
+ * （done.json 已按关闭时间从新到旧排好，前 N 篇就是最新的 N 篇）。返回删掉的篇数。
+ * 调用方只在两个列表都可信时才调用（见 app.c keed_load），避免某个列表拉取失败时误删。 */
+#define KEED_DONE_CACHE_MAX 50
+int keed_cache_prune_lists(const char *home, const ItemList *todo, const ItemList *done);
 
 /* keed: 票 14 图片缓存：<home>/keed/a/<id>/<N>.png（和站点上的 a/<id>/<N>.png 对应） */
 /* 图片缓存路径（调用者 free）；id 不合法或 n<1 返回 NULL */

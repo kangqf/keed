@@ -42,9 +42,24 @@
 >     全文之后补齐缺的图片（「同步图片 i/M」，单张失败不影响整篇，下次同步重试），排版时图片块缩到正文宽（不放大）、
 >     比一页高的按页高缩小并单独占一页，渲染时才解码、画完立即释放；缺图/尺寸不符/解码失败退回「[图]」
 >     （`RLine` 新增 type 3 和 `img_*` 字段）；`src/net.c` 的 curl 命令行路径改成二进制安全地找状态标记。
+>   - 票 16（「待读 / 已读」标签）：`src/sources.{c,h}` 新增已读列表请求 `sources_build_keed_done_request`
+>     （`<站点根>/done.json?_t=…`）和解析 `sources_parse_keed_done`（与待读共用 `sources_keed_parse_root`，关闭时间
+>     `closed` 放在 `Item.label`）；`src/keed_cache.{c,h}` 新增已读列表缓存 `<home>/keed/done.json`
+>     （`keed_cache_{save,load}_done_list`、`keed_cache_done_count`）和保留规则 `keed_cache_prune_lists`：保留
+>     「待读全部 ∪ 已读前 `KEED_DONE_CACHE_MAX`（50）篇」（done.json 已按关闭时间从新到旧排好）的全文和图片目录；
+>     `src/app.{c,h}`：`keed_sync` 换成 `keed_load`（一次拉两个列表；待读照旧下载全文和图片，已读只存列表；拉取失败的
+>     列表退回缓存；**只有两个列表都拿到最新、或都从缓存读到时才清理**，一个失败一个最新时跳过清理），
+>     列表页顶栏下加「待读 N / 已读 M」标签（`ACT_KEED_TAB`、`draw_keed_tabs`，样式同板块页切换按钮；`App.keed_tab`、
+>     `keed_other` 存另一个标签的列表，切换不联网；进入时默认待读），点更新时间和 10 分钟自动刷新（`keed_tick`）都
+>     停在当前标签；已读文章第一次打开时走原来的 `load_keed_article`（现场下载全文和图片），之后断网读缓存；
+>     done.json 失败或版本不兼容只影响已读标签（有缓存显示缓存并提示，没有缓存在空列表处显示原因，
+>     `app_keed_list_hint`）；已读条目副标题多「读完 MM-DD HH:MM」；书架卡片副标题改成「待读 N · 已读 M」
+>     （`app_keed_card_sub`，启动时两个篇数都只读缓存，未知显示 -）。
 >   - 测试：`tests/test_core.c` 新增 keed 列表/全文/版本/缓存/图片单元测试，`tests/preview.c` 新增精读回放
 >     （10b：卡片 → 列表 → 阅读页 → 缓存同步与清理 → 断网回退 → 版本提示 → 票 14 图片：页码与块尺寸、改字号重新分页、
->     断网显示缓存图、坏图退回 [图]、大图单独占页、清理图片目录；10c：600×800 书架布局检查），
+>     断网显示缓存图、坏图退回 [图]、大图单独占页、清理图片目录；票 16：标签切换与样式；10c：600×800 书架布局检查；
+>     10d（票 16）：已读首次打开下载全文和图片、断网回看、done.json 失败/版本不兼容、缓存保留规则、刷新停在当前标签、
+>     600×800 标签行布局检查；假网络 `keed_done_variant` 0–3 / `keed_done_version` / `keed_done_fail`），
 >     `tests/fixtures/keed/` 是跨端样本副本（不要手改，用 `make keed-fixtures` 同步）。
 > - **发布**：推送 `kindle-v*` tag（如 `kindle-v1.1.12-keed1`）后，`.github/workflows/kindle-release.yml` 在 ubuntu 上
 >   用 zig 0.17.1 跑 `make test-san` / `make test` / `make preview` / `make kindle`（arm-linux-musleabi 软浮点，PW3）/
@@ -172,7 +187,7 @@ tail -f /mnt/us/newsreader/data/run.log   # 日志：屏幕规格、fbink 路径
 |---|---|
 | `NEWSREADER_HOME` | 数据目录（默认应用目录下 `data`；离线文章在 `$HOME/offline/`） |
 | `NEWSREADER_FONTS` | 字体目录（默认 `<应用目录>/fonts/noto`） |
-| `NEWSREADER_KEED_SITE` | keed 精读站点根（默认 `https://kangqingfei.cn/keed`，编译期可用 `-DKEED_SITE_DEFAULT=...` 改默认值）；待读列表取 `<站点根>/reading.json`，全文取 `<站点根>/a/<id>.json` |
+| `NEWSREADER_KEED_SITE` | keed 精读站点根（默认 `https://kangqingfei.cn/keed`，编译期可用 `-DKEED_SITE_DEFAULT=...` 改默认值）；待读列表取 `<站点根>/reading.json`，已读列表取 `<站点根>/done.json`，全文取 `<站点根>/a/<id>.json` |
 | `NEWSREADER_FONT_DIRS` | 额外扫描的字体文件夹（冒号分隔），追加在默认的字体文件夹列表之前；供测试或自定义目录用 |
 | `NEWSREADER_APPDIR` | 应用根目录（默认由可执行文件路径推断） |
 | `NEWSREADER_FB_DEV` | 帧缓冲设备（默认 `/dev/fb0`） |
