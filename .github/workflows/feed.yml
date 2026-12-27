@@ -1,0 +1,74 @@
+name: feed
+
+# 订阅源命令（票 17）：owner 开的 issue，标题是下面三种之一 → 校验 → 改 config/ → 提交到 main → 评论回复
+#   feed+: <url> [分类id]      添加订阅源（RSS 地址或网站首页，首页自动发现 RSS）
+#   feed-: <url>               屏蔽订阅源
+#   group-: <合集名>/<分组名>   屏蔽 OPML 分组
+# 重新打开一个已经生效的命令 issue = 撤销。手动触发：填 issue 编号重试。
+on:
+  issues:
+    types: [opened, reopened]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: "issue 编号（重试这个命令 issue）"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  issues: write
+
+# 每个 issue 一个并发组（GitHub 的并发组里最多保留一个排队的运行，共用一个组时连开几个 issue 会被取消）。
+# 不和 daily（keed-data）、reading 共用：daily 只写 data 分支、开始时读一次 main 的配置，这里的改动第二天生效；
+# 几个命令同时推送 main 的一致性由 Python 里的“拉取 → 对齐最新 main → 重新应用 → 推送”重试循环保证。
+concurrency:
+  group: keed-feed-${{ github.event.issue.number || inputs.issue }}
+  cancel-in-progress: false
+
+jobs:
+  feed:
+    # 只处理 owner 开的命令 issue（Python 里还会再检查一次）。
+    # 注意：不在任何 run 脚本里插入 issue 标题、正文、评论、手动输入；只通过环境变量传 issue 编号和事件类型。
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.issue.user.login == 'kangqf' &&
+       (startsWith(github.event.issue.title, 'feed+:') ||
+        startsWith(github.event.issue.title, 'feed-:') ||
+        startsWith(github.event.issue.title, 'group-:')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 检出 main（代码和配置，改完提交回 main）
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: 检出 data 分支的每日列表（统计近 7 天收录篇数）
+        uses: actions/checkout@v4
+        with:
+          ref: data
+          path: data
+          sparse-checkout: docs/feed
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: 安装依赖
+        run: pip install -r requirements.txt
+
+      - name: 配置提交身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      # 自己提交并推送 main（被拒绝时拉取最新 main、重新应用后重试，最多 5 次），然后评论、关闭 issue
+      - name: 处理订阅源命令
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue }}
+          EVENT_ACTION: ${{ github.event.action || 'opened' }}
+        run: python -m crawler feed --issue "$ISSUE_NUMBER" --action "$EVENT_ACTION" --data data --push

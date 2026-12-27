@@ -72,7 +72,7 @@ def build_items(results: list[FeedResult], cfg: dict, seen: Seen, now_ts: int, t
                 "collection": res.feed.collection,
                 "ts": ts,
                 "time": fmt_time(ts, off),
-                "category": clf.category(res.feed.group, e.title, e.summary),
+                "category": clf.category(res.feed.group, e.title, e.summary, pinned=res.feed.category),
                 "hot": bool(hot),
                 "len": e.text_len,
                 "abstract": clip(e.summary, 160),

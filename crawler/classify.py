@@ -1,4 +1,5 @@
-"""两层分类：OPML 分组映射 → 标题/摘要关键词规则 → misc。另判断 highlight。"""
+"""两层分类：OPML 分组映射 → 标题/摘要关键词规则 → misc。另判断 highlight。
+源在 OPML 里用 keedCategory 固定了分类（feed+ 命令）时，直接用它。"""
 from __future__ import annotations
 
 from .util import KeywordMatcher
@@ -25,7 +26,9 @@ class Classifier:
         self.exclude = KeywordMatcher(cfg.get("exclude_keywords", []))
         self.fallback = "misc" if "misc" in self.cat_ids else (self.cat_ids[-1] if self.cat_ids else "misc")
 
-    def category(self, group: str, title: str, abstract: str = "") -> str:
+    def category(self, group: str, title: str, abstract: str = "", pinned: str = "") -> str:
+        if pinned and pinned in self.cat_ids:
+            return pinned
         mapped = self.group_map.get((group or "").lower())
         if mapped and mapped != "auto" and mapped in self.cat_ids:
             return mapped
