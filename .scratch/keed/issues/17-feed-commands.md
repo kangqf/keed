@@ -14,7 +14,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent（实现在 t/17-feed-commands，等编排者合并和真实 issue 验证）
+**Status:** done
 
 - [x] 工作流：在 issue 被打开或重新打开时触发，也可以手动触发并填写 issue 编号。只处理 owner 创建、标题以 `feed+:` / `feed-:` / `group-:` 开头的 issue（工作流 `if` 和 Python 各检查一次）；只把 issue 编号传给 shell；并发组按 issue 区分；提交到 main 时用"拉取 → rebase → 重新应用 → 推送"的重试循环
 - [x] `feed+`：先试抓。成功时回复源标题、最近 5 篇标题和每篇会被分到的类，再写入 CustomRSS，然后关闭 issue。以下情况只回复原因、不改配置、issue 保持打开：已经订阅过（任何合集里有同样的规范化 URL）、返回 HTML 而且发现不了 RSS、超时、解析失败、分类id 无效。如果该源之前被屏蔽过，添加时顺便解除屏蔽

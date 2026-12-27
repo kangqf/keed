@@ -8,7 +8,7 @@
 
 **Blocked by:** None (can start immediately；按钮生成的标题格式以票 17 为准)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] 统计口径：近 7 天篇数来自 docs/feed 最近 7 天的条目（按 item.feed 计数）；精读次数用 reading.json、done.json 里的 id 去 docs/feed（30 天内）和 docs/a/<id>.json 查出来源 feed；从今天起，精读全文 JSON 新增 `feed` 字段，方便以后统计（只新增字段，v 仍为 1）
 - [ ] 生成 issue 链接的函数集中放在一处，覆盖 feed+ / feed- / group- 三种，标题、标签和票 17 的约定一致；URL 编码正确

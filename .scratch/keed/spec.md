@@ -1,5 +1,5 @@
 Status: ready-for-agent
-Implemented: main（01–10、13–16 完成，11–12 待人工验收，17–18 已合并待审查，19 进行中）
+Implemented: main（01–10、13–19 完成，11–12 待人工验收）
 
 # keed：安全资讯聚合 → SeaTalk 摘要 → Kindle 精读
 

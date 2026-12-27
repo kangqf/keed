@@ -15,7 +15,7 @@
 
 **Blocked by:** 17, 18
 
-**Status:** ready-for-agent（实现在 t/19-category-and-fixes，等编排者合并）
+**Status:** done
 
 - [x] 匹配规则（id、名称、新建）和 id 生成规则有测试，包括与已有 id 冲突、名称带空格、中文名称三种情况
 - [x] categories_extra.txt 的读写，以及加载后的顺序（新分类排在 misc 前面）
