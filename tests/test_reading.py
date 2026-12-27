@@ -125,6 +125,7 @@ def test_owner_issue_with_feed_fulltext_writes_article_reading_list_title_and_co
         "time": "12-27 18:30",
         "url": POST,
         "abstract": "Three bugs found by fuzzing.",
+        "feed": FEED,   # 票 18：记下来源 feed，订阅源页统计精读次数用（文章滚出 30 天列表后仍能查到）
         "paras": [
             "We spent the last month fuzzing the Linux kernel network stack and found three bugs. "
             + ("This paragraph is long enough to look like a real article body. " * 6).strip(),
