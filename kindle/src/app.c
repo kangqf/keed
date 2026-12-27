@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h> /* localtime / strftime：目录页显示本次请求时间 */
+#include <time.h> /* time()：目录页「更新时间」（keed: 按东八区格式化见 util.c format_display_clock） */
 
 #define PAGE_M 44 /* 左右页边距（设计单位，基准宽 600） */
 #define CONTENT_W (600 - 2 * PAGE_M)
@@ -148,24 +148,10 @@ static int http_get(App *a, const HttpRequest *req, FetchResp *resp, char **err)
 }
 
 /* 拉取下一页并去重；TT 频道页可能整页都是已见/不可读条目，最多自动再翻 MAX_AUTO_PAGES 次 */
-/* 目录页「更新时间」：用本机时间（启动脚本已导出 POSIX TZ 给静态 musl）。
-   若 localtime 仍退回 UTC（时区取不到），按北京时间 UTC+8 显示，避免和用户手机差 8 小时。 */
+/* keed: 目录页「更新时间」（keed 精读、腾讯、头条列表共用）统一按东八区显示，不再依赖设备时区
+   （PW3 系统时区设成美国等地时，原来的 localtime 会显示成当地时间）；偏移可用 NEWSREADER_TZ_OFFSET 覆盖，见 util.h。 */
 static void format_local_now(char *buf, size_t cap) {
-    time_t now = time(NULL);
-    struct tm lt;
-    if (!localtime_r(&now, &lt)) {
-        buf[0] = '\0';
-        return;
-    }
-    struct tm gt;
-    if (gmtime_r(&now, &gt) && lt.tm_hour == gt.tm_hour && lt.tm_min == gt.tm_min) {
-        time_t bj = now + 8 * 3600;
-        if (!gmtime_r(&bj, &lt)) {
-            buf[0] = '\0';
-            return;
-        }
-    }
-    strftime(buf, cap, "%H:%M:%S", &lt);
+    format_display_clock((long long)time(NULL), buf, cap);
 }
 
 /* 目录页停留超过该秒数后静默重新请求（腾讯热点榜每 10 分钟更新一次） */

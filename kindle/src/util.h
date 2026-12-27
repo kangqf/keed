@@ -39,6 +39,15 @@ const char *ci_strstr_from(const char *hay, const char *needle, const char *from
 void format_hot(long long n, char *out, size_t cap);
 void format_time_epoch(long long ts, char *out, size_t cap);
 void format_datetime_prefix(const char *s, char *out, size_t cap);
+/* keed: 目录页「更新时间」统一按固定偏移（默认东八区）显示，不依赖设备时区。
+   display_tz_offset_min：spec 为 NULL 或格式不对（不是 [+-]HH:MM、超出 ±14:00）时返回 DISPLAY_TZ_DEFAULT_MIN；
+   format_clock_at：把时间戳按 offset_min 分钟偏移格式化成 HH:MM:SS（纯函数，只用 gmtime_r）；
+   format_display_clock：偏移取环境变量 NEWSREADER_TZ_OFFSET（同上规则）。 */
+#define DISPLAY_TZ_DEFAULT_MIN 480
+#define DISPLAY_TZ_ENV "NEWSREADER_TZ_OFFSET"
+int display_tz_offset_min(const char *spec);
+void format_clock_at(long long ts, int offset_min, char *out, size_t cap);
+void format_display_clock(long long ts, char *out, size_t cap);
 
 char *read_file(const char *path, size_t *len_out);
 int write_file(const char *path, const char *data, size_t len);

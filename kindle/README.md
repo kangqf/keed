@@ -57,7 +57,13 @@
 >     done.json 失败或版本不兼容只影响已读标签（有缓存显示缓存并提示，没有缓存在空列表处显示原因，
 >     `app_keed_list_hint`）；已读条目副标题多「读完 MM-DD HH:MM」；书架卡片副标题改成「待读 N · 已读 M」
 >     （`app_keed_card_sub`，启动时两个篇数都只读缓存，未知显示 -）。
->   - 测试：`tests/test_core.c` 新增 keed 列表/全文/版本/缓存/图片单元测试，`tests/preview.c` 新增精读回放
+>   - 更新时间东八区：目录页右上角「HH:MM:SS 更新」（keed 精读、腾讯、头条列表共用 `src/app.c` 的 `format_local_now`）
+>     原来用设备本地时区，PW3 系统时区设成美国等地时会显示成当地时间；现在统一按固定偏移显示，默认东八区（UTC+8），
+>     可用环境变量 `NEWSREADER_TZ_OFFSET`（`±HH:MM`，如 `+09:00`、`-05:30`，范围 ±14:00，格式不对退回 `+08:00`）覆盖。
+>     `src/util.{c,h}` 新增 `display_tz_offset_min`（解析偏移）、`format_clock_at`（时间戳 + 偏移 → `HH:MM:SS`，只用
+>     `gmtime_r`，与 TZ 无关）、`format_display_clock`；`src/main.c` 启动日志在原来的时区行后加一行实际显示偏移。
+>     文章发布时间等其他时间仍按设备时区（启动脚本导出的 TZ）。
+>   - 测试：`tests/test_core.c` 新增 keed 列表/全文/版本/缓存/图片/更新时间东八区单元测试，`tests/preview.c` 新增精读回放
 >     （10b：卡片 → 列表 → 阅读页 → 缓存同步与清理 → 断网回退 → 版本提示 → 票 14 图片：页码与块尺寸、改字号重新分页、
 >     断网显示缓存图、坏图退回 [图]、大图单独占页、清理图片目录；票 16：标签切换与样式；10c：600×800 书架布局检查；
 >     10d（票 16）：已读首次打开下载全文和图片、断网回看、done.json 失败/版本不兼容、缓存保留规则、刷新停在当前标签、
@@ -189,6 +195,7 @@ tail -f /mnt/us/newsreader/data/run.log   # 日志：屏幕规格、fbink 路径
 |---|---|
 | `NEWSREADER_HOME` | 数据目录（默认应用目录下 `data`；离线文章在 `$HOME/offline/`） |
 | `NEWSREADER_FONTS` | 字体目录（默认 `<应用目录>/fonts/noto`） |
+| `NEWSREADER_TZ_OFFSET` | 目录页「更新时间」的显示偏移（keed 增加），格式 `±HH:MM`（如 `+09:00`、`-05:30`，范围 ±14:00）；默认 `+08:00`（北京时间），不看设备时区；格式不对时按默认 |
 | `NEWSREADER_KEED_SITE` | keed 精读站点根（默认 `https://kangqingfei.cn/keed`，编译期可用 `-DKEED_SITE_DEFAULT=...` 改默认值）；待读列表取 `<站点根>/reading.json`，已读列表取 `<站点根>/done.json`，全文取 `<站点根>/a/<id>.json` |
 | `NEWSREADER_FONT_DIRS` | 额外扫描的字体文件夹（冒号分隔），追加在默认的字体文件夹列表之前；供测试或自定义目录用 |
 | `NEWSREADER_APPDIR` | 应用根目录（默认由可执行文件路径推断） |

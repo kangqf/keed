@@ -28,6 +28,11 @@ GROUP_BLOCK = "group-:"
 FEED_PREFIXES = (FEED_ADD, FEED_BLOCK, GROUP_BLOCK)
 FEED_LABEL = "feed"    # 订阅源命令 issue 的标签
 
+# 网页上「更新于 …」后面的时区说明。站点时间都按 config/keed.yml 的 timezone_offset（8，北京时间）生成，
+# JSON 里的 updated 只有时间不带时区；tests/test_tz_display.py 校验 timezone_offset 仍是 8。
+TZ_NAME = "北京时间"
+TZ_NOTE = f"（{TZ_NAME}）"
+
 
 def mark_title(item_id: str, title: str = "") -> str:
     """精读 issue 的标题：`read: <id> <文章标题>`。工作流只认前面的 id，后面的标题方便在新建页一眼看出是哪篇。"""
@@ -152,7 +157,7 @@ def write_day_html(docs: Path, day_obj: dict, cfg: dict) -> None:
     parts = [
         f'<nav class="sub"><a href="../index.html">← 全部日期</a></nav>',
         f"<h1>keed 安全资讯 · {day_obj['date']}</h1>",
-        f'<div class="sub">共 {day_obj["count"]} 篇 · 更新于 {html.escape(day_obj["updated"])} · '
+        f'<div class="sub">共 {day_obj["count"]} 篇 · 更新于 {html.escape(day_obj["updated"])}{TZ_NOTE} · '
         f"点 📖 标记精读（会打开 GitHub 新建 issue，提交即可）</div>",
     ]
     for c in day_obj["categories"]:
@@ -183,7 +188,7 @@ def _write_index_html(docs: Path, idx: dict) -> None:
         f'<li><a href="day/{d["date"]}.html">{d["date"]}</a> <span class="sub">{d["count"]} 篇</span></li>'
         for d in idx["days"]
     )
-    body = (f"<h1>keed 安全资讯</h1><div class=\"sub\">更新于 {html.escape(idx['updated'])} · "
+    body = (f"<h1>keed 安全资讯</h1><div class=\"sub\">更新于 {html.escape(idx['updated'])}{TZ_NOTE} · "
             f'<a href="reading.html">精读</a> · <a href="sources.html">订阅源</a> · <a href="health.html">抓取健康</a> · '
             f'<a href="https://github.com/{idx["repo"]}">GitHub</a></div>'
             f"<ul>{rows}</ul>")
@@ -207,7 +212,7 @@ def write_health(docs: Path, health: dict, repo: str = "") -> None:
     body = (
         '<nav class="sub"><a href="index.html">← 全部日期</a></nav>'
         "<h1>keed · 抓取健康</h1>"
-        f'<div class="sub">更新于 {html.escape(health["updated"])} · 共 {health["feeds"]} 个源 · '
+        f'<div class="sub">更新于 {html.escape(health["updated"])}{TZ_NOTE} · 共 {health["feeds"]} 个源 · '
         f'成功 {health["ok"]} · 失败 {len(failed)}</div>'
         f"<h2>失败的源 <span class=\"sub\">({len(failed)})</span></h2>"
         + (f"<ul>{rows}</ul>" if failed else '<p class="sub">没有失败的源。</p>')

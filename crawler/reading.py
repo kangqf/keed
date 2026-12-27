@@ -26,7 +26,7 @@ from .gh import PUBLISH_ATTEMPTS, GitHubClient, GitRepo, is_owner_command, publi
 from .images import ImageError, to_png
 from .paras import (IMAGE_MAX_COUNT, IMG, IMG_MARK, TOO_MANY_IMAGES, ImageRef, html_to_paras, img_placeholder,
                     is_tiny)
-from .site import READ_PREFIX, SCHEMA_VERSION, dump_json, html_page, load_json
+from .site import READ_PREFIX, SCHEMA_VERSION, TZ_NAME, TZ_NOTE, dump_json, html_page, load_json
 from .util import clip, html_to_text, make_id, normalize_url, now_local, tz
 
 FULLTEXT_MIN_CHARS = 500   # feed 自带正文的纯文本超过这个长度才算全文
@@ -457,7 +457,8 @@ def _write_reading_html(docs: Path, obj: dict, done_obj: dict, cfg: dict) -> Non
     parts = [
         '<nav class="sub"><a href="index.html">← 首页</a></nav>',
         "<h1>keed · 精读</h1>",
-        f'<div class="sub">更新于 {html.escape(obj["updated"])} · 关闭对应 issue 即视为读完，'
+        f'<div class="sub">更新于 {html.escape(obj["updated"])}{TZ_NOTE} · 标记、关闭时间均为{TZ_NAME} · '
+        "关闭对应 issue 即视为读完，"
         "重新打开即回到待读</div>",
         f'<nav class="tabs"><a href="#todo">待读 ({len(todo)})</a><a href="#done">已读 ({len(done)})</a></nav>',
         '<section id="todo">',

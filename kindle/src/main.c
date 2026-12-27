@@ -276,6 +276,14 @@ int main(int argc, char **argv) {
         const char *tz = getenv("TZ");
         fprintf(stderr, "newsreader: 时区 TZ=%s 本机 %02d:%02d UTC %02d:%02d\n",
                 tz && *tz ? tz : "(未设置)", lt.tm_hour, lt.tm_min, gt.tm_hour, gt.tm_min);
+        /* keed: 目录页「更新时间」实际使用的显示偏移（默认东八区，NEWSREADER_TZ_OFFSET 可覆盖） */
+        const char *dz = getenv(DISPLAY_TZ_ENV);
+        int off = display_tz_offset_min(dz);
+        char clock[16];
+        format_clock_at((long long)now, off, clock, sizeof(clock));
+        fprintf(stderr, "newsreader: 更新时间显示偏移 UTC%c%02d:%02d（%s=%s）当前 %s\n", off < 0 ? '-' : '+',
+                (off < 0 ? -off : off) / 60, (off < 0 ? -off : off) % 60, DISPLAY_TZ_ENV,
+                dz && *dz ? dz : "(未设置)", clock);
     }
 
     PresentCtx pctx;

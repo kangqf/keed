@@ -15,7 +15,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from .fetch import FeedResult
-from .site import FEED_ADD, FEED_BLOCK, GROUP_BLOCK, SCHEMA_VERSION, dump_json, feed_issue_base, html_page, load_json
+from .site import FEED_ADD, FEED_BLOCK, GROUP_BLOCK, SCHEMA_VERSION, TZ_NOTE, dump_json, feed_issue_base, html_page, load_json
 from .sources import Blocklist, read_collection
 from .util import normalize_url
 
@@ -187,7 +187,7 @@ fetch("sources.json",{cache:"no-store"}).then(function(r){if(!r.ok)throw new Err
 .then(function(d){all=d.feeds||[];gcount={};var nb=0,cs=d.categories||[];
 for(var j=0;j<cs.length;j++)CATS[cs[j].id]=cs[j].name;
 for(var i=0;i<all.length;i++){var f=all[i];if(f.blocked){nb++;continue;}gcount[gk(f)]=(gcount[gk(f)]||0)+1;}
-summary="共 "+all.length+" 个源（已屏蔽 "+nb+"）· 近 7 天从 "+d.week_from+" 起 · 更新于 "+d.updated;
+summary="共 "+all.length+" 个源（已屏蔽 "+nb+"）· 近 7 天从 "+d.week_from+" 起 · 更新于 "+d.updated+__TZNOTE__;
 render();blocked(d);})
 .catch(function(){$("msg").textContent="订阅源列表加载失败，刷新重试。";});
 })();"""
@@ -202,7 +202,7 @@ def _write_sources_html(docs: Path, cfg: dict) -> None:
     script = (_SCRIPT.replace("__BASE__", _js(feed_issue_base(repo)))
               .replace("__ISSUES__", _js(f"https://github.com/{repo}/issues/"))
               .replace("__CMD__", _js({"add": FEED_ADD, "block": FEED_BLOCK, "group": GROUP_BLOCK}))
-              .replace("__NEWCAT__", _js(NEW_CATEGORY)).replace("__BATCH__", str(BATCH)))
+              .replace("__NEWCAT__", _js(NEW_CATEGORY)).replace("__TZNOTE__", _js(TZ_NOTE)).replace("__BATCH__", str(BATCH)))
     options = ('<option value="">自动分类</option>' + "".join(
         f'<option value="{html.escape(i)}">{html.escape(n)}</option>' for i, n in cats)
         + f'<option value="{NEW_CATEGORY}">新分类…</option>')
