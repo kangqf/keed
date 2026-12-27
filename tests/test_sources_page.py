@@ -174,3 +174,159 @@ def test_missing_block_list_files_mean_nothing_is_blocked(env):
     src = read_json(data / "docs" / "sources.json")
     assert [(f["url"], f["blocked"], f["status"]) for f in src["feeds"]] == [(FEED_A, None, "ok")]
     assert src["blocked_groups"] == []
+
+
+# ---------------------------------------------------------------- sources.html（node 执行页面脚本）
+
+NODE = shutil.which("node") or shutil.which("nodejs")
+needs_node = pytest.mark.skipif(not NODE, reason="没有 node，跳过页面脚本的执行测试")
+
+# 最小假 DOM：getElementById 返回可写 value/innerHTML/textContent/hidden 的对象，可以登记和触发事件。
+# 动作：input/change（改 value 再触发）、click、submit（带 preventDefault 的事件）、snap（记录当前状态）。
+HARNESS = r"""
+const vm = require("vm");
+const [script, data, actions] = [process.argv[1], process.argv[2], JSON.parse(process.argv[3])];
+const els = {};
+function el(id) { return els[id] = els[id] || { id, value: "", innerHTML: "", textContent: "", hidden: false, ls: {},
+  addEventListener(t, f) { (this.ls[t] = this.ls[t] || []).push(f); },
+  insertAdjacentHTML(pos, h) { this.innerHTML += h; },
+  setAttribute(k, v) { this[k] = v; }, removeAttribute(k) { delete this[k]; } }; }
+function fire(id, type) { let stopped = false;
+  (el(id).ls[type] || []).forEach((f) => f({ type, target: el(id), preventDefault() { stopped = true; } })); return stopped; }
+const opened = [];
+const window = { open: (u) => { opened.push(u); return null; } };
+const ctx = { document: { getElementById: el }, window, location: { href: "" }, encodeURIComponent, setTimeout, Promise,
+  fetch: (u) => Promise.resolve(data === "fail" ? { ok: false, status: 404 }
+    : { ok: true, status: 200, json: () => Promise.resolve(JSON.parse(data)) }) };
+const snaps = [];
+const snap = () => snaps.push({ list: el("list").innerHTML, blocked: el("blocked").innerHTML, more: !el("more").hidden,
+  moreText: el("more").textContent, msg: el("msg").textContent, addmsg: el("addmsg").innerHTML || el("addmsg").textContent,
+  opened: opened.slice() });
+vm.runInNewContext(script, ctx);
+setTimeout(() => {
+  for (const a of actions) {
+    if (a.type === "input" || a.type === "change") { el(a.id).value = a.value; fire(a.id, a.type); }
+    else if (a.type === "click") fire(a.id, "click");
+    else if (a.type === "submit") { el("addurl").value = a.url; el("addcat").value = a.cat || "";
+      snaps.push({ prevented: fire("add", "submit") }); }
+    else if (a.type === "snap") snap();
+  }
+  snap();
+  process.stdout.write(JSON.stringify(snaps), () => process.exit(0));   // 输出较大，写完再退出
+}, 50);
+"""
+
+
+def run_page(data: Path, actions: list[dict] = (), json_text: str | None = None) -> list[dict]:
+    page = (data / "docs" / "sources.html").read_text(encoding="utf-8")
+    scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
+    assert len(scripts) == 1
+    if json_text is None:
+        json_text = (data / "docs" / "sources.json").read_text(encoding="utf-8")
+    out = subprocess.run([NODE, "-e", HARNESS, scripts[0], json_text, json.dumps(list(actions))],
+                         capture_output=True, text=True, check=True)
+    return json.loads(out.stdout)
+
+
+def rows(list_html: str) -> list[str]:
+    return [html.unescape(u) for u in re.findall(r'<li data-url="([^"]*)"', list_html)]
+
+
+def test_sources_page_is_static_with_add_form_on_top_and_text_without_js(sources_env):
+    _, data = sources_env
+    page = (data / "docs" / "sources.html").read_text(encoding="utf-8")
+    assert page.index('id="add"') < page.index('id="list"')           # 添加表单在页首
+    assert '<option value="">自动分类</option>' in page
+    assert '<option value="cloud">云与 AI 安全</option>' in page       # 8 类都在下拉框里
+    assert "<noscript>" in page and "sources.json" in page             # 没有 JS 时有说明
+
+
+@needs_node
+def test_default_view_groups_unblocked_feeds_with_block_buttons(sources_env):
+    _, data = sources_env
+    s = run_page(data)[-1]
+    assert rows(s["list"]) == [FEED_A, FEED_P, FEED_M1, FEED_M2]      # 被屏蔽的不在主列表
+    links = [issue_query(h) for h in hrefs(s["list"]) if h.startswith(NEW_ISSUE)]
+    assert {"labels": "feed", "title": f"feed-: {FEED_M1}"} in links
+    assert {"labels": "feed", "title": "group-: Big/Misc"} in links
+    assert not any(q["title"].startswith("group-: CustomRSS") for q in links)   # 未分组的没有「屏蔽分组」
+    assert "近 7 天 8 篇" in s["list"] and "精读 2" in s["list"]
+    assert "共 7 个源" in s["msg"]
+
+
+@needs_node
+def test_blocked_feeds_and_groups_are_listed_separately_with_their_issue(sources_env):
+    _, data = sources_env
+    b = run_page(data)[-1]["blocked"]
+    assert FEED_BLK in b and "Big / Blogs" in b and "Big / Italiano" in b
+    assert 'href="https://github.com/kangqf/keed/issues/12"' in b
+    assert 'href="https://github.com/kangqf/keed/issues/13"' in b
+    assert FEED_X not in b and FEED_IT not in b       # 整组屏蔽的源只在分组下计数，不逐个列出
+
+
+@needs_node
+def test_search_filters_by_name_or_url_and_sort_orders_by_week_read_or_failure(sources_env):
+    _, data = sources_env
+    snaps = run_page(data, [
+        {"type": "input", "id": "q", "value": "M1"}, {"type": "snap"},
+        {"type": "input", "id": "q", "value": "plain.example"}, {"type": "snap"},
+        {"type": "input", "id": "q", "value": ""},
+        {"type": "change", "id": "sort", "value": "week"}, {"type": "snap"},
+        {"type": "change", "id": "sort", "value": "read"}, {"type": "snap"},
+        {"type": "change", "id": "sort", "value": "fail"}, {"type": "snap"},
+    ])
+    assert rows(snaps[0]["list"]) == [FEED_M1]                       # 源名
+    assert rows(snaps[1]["list"]) == [FEED_P]                        # 地址
+    assert rows(snaps[2]["list"]) == [FEED_A, FEED_M2, FEED_P, FEED_M1]   # 8、1、0、0（相同的保持原顺序）
+    assert rows(snaps[3]["list"]) == [FEED_A, FEED_M1, FEED_P, FEED_M2]   # 2、1、0、0
+    assert rows(snaps[4]["list"])[0] == FEED_P                       # 失败的在前
+
+
+@needs_node
+@pytest.mark.parametrize("url,cat,title", [
+    (" https://new.example.com/blog?a=1&b=2 ", "web", "feed+: https://new.example.com/blog?a=1&b=2 web"),
+    ("https://new.example.com/feed", "", "feed+: https://new.example.com/feed"),
+])
+def test_add_button_opens_prefilled_feed_issue(sources_env, url, cat, title):
+    _, data = sources_env
+    s = run_page(data, [{"type": "submit", "url": url, "cat": cat}])
+    assert s[0]["prevented"] is True
+    assert [issue_query(u) for u in s[-1]["opened"]] == [{"labels": "feed", "title": title}]
+    if cat:   # encodeURIComponent：& ? = 空格 + 都被编码
+        assert s[-1]["opened"][0] == (NEW_ISSUE + "?labels=feed&title=feed%2B%3A%20https%3A%2F%2Fnew.example.com"
+                                      "%2Fblog%3Fa%3D1%26b%3D2%20web")
+
+
+@needs_node
+@pytest.mark.parametrize("url", ["", "new.example.com", "javascript:alert(1)"])
+def test_add_button_rejects_non_http_url(sources_env, url):
+    _, data = sources_env
+    s = run_page(data, [{"type": "submit", "url": url}])[-1]
+    assert s["opened"] == [] and "http" in s["addmsg"]
+
+
+@needs_node
+def test_add_form_works_even_if_sources_json_fails_to_load(sources_env):
+    _, data = sources_env
+    s = run_page(data, [{"type": "submit", "url": "https://n.example.com/rss"}], json_text="fail")[-1]
+    assert "加载失败" in s["msg"]
+    assert len(s["opened"]) == 1
+
+
+@needs_node
+def test_long_list_renders_in_batches_of_100(env):
+    cfg, data, set_feeds = env
+    set_feeds([(f"G{i // 50}", f"Feed {i}", f"https://f{i}.example.com/rss") for i in range(250)])
+    run_daily(data, cfg, getter=FakeHTTP(), now=bj(2026, 12, 28, 7, 41))
+    snaps = run_page(data, [
+        {"type": "snap"}, {"type": "click", "id": "more"}, {"type": "snap"}, {"type": "click", "id": "more"}, {"type": "snap"},
+        {"type": "input", "id": "q", "value": "f1"}, {"type": "snap"},
+    ])
+    assert [len(rows(s["list"])) for s in snaps[:3]] == [100, 200, 250]
+    assert [s["more"] for s in snaps[:3]] == [True, True, False]
+    assert "150" in snaps[0]["moreText"]
+    assert rows(snaps[2]["list"])[100] == "https://f100.example.com/rss"
+    # 过滤后从第一批重新渲染：f1、f10–f19、f100–f199 共 111 个，先显示 100 个
+    assert len(rows(snaps[3]["list"])) == 100 and snaps[3]["more"] is True
+    # 分组标题跨批次不重复
+    assert snaps[2]["list"].count("group-%3A%20CustomRSS%2FG2") == 1
