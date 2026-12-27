@@ -1,12 +1,12 @@
 {
- "updated": "2026-12-27 04:00",
+ "updated": "2026-12-27 10:41",
  "feeds": 1600,
- "ok": 1293,
+ "ok": 1288,
  "failed": [
   {
    "url": "http://0cx.cc/feed/",
    "title": "屌丝归档笔记",
-   "error": "ConnectTimeout: HTTPConnectionPool(host='0cx.cc', port=80): Max retries exceeded with url: /feed/ (Caused by ConnectTimeoutError(<HTTPConnection(host='0cx.cc', port=80) at 0x7fce4c4162d0>, 'Connection"
+   "error": "ConnectTimeout: HTTPConnectionPool(host='0cx.cc', port=80): Max retries exceeded with url: /feed/ (Caused by ConnectTimeoutError(<HTTPConnection(host='0cx.cc', port=80) at 0x7fbd705d5730>, 'Connection"
   },
   {
    "url": "http://0x27.me/feed.category.xml",
@@ -36,7 +36,7 @@
   {
    "url": "http://blog.avlsec.com/feed/",
    "title": "AVL Team",
-   "error": "ConnectTimeout: HTTPConnectionPool(host='blog.avlsec.com', port=80): Max retries exceeded with url: /feed/ (Caused by ConnectTimeoutError(<HTTPConnection(host='blog.avlsec.com', port=80) at 0x7fce3ca2"
+   "error": "ConnectTimeout: HTTPConnectionPool(host='blog.avlsec.com', port=80): Max retries exceeded with url: /feed/ (Caused by ConnectTimeoutError(<HTTPConnection(host='blog.avlsec.com', port=80) at 0x7fbd5c58"
   },
   {
    "url": "http://blog.azimuthsecurity.com/feeds/posts/default",
@@ -69,6 +69,11 @@
    "error": "HTTPError: 521 Server Error:  for url: http://blog.csdn.net/Innost/rss/list"
   },
   {
+   "url": "http://blog.csdn.net/L173864930/rss/list",
+   "title": "简行之旅",
+   "error": "HTTPError: 521 Server Error:  for url: http://blog.csdn.net/L173864930/rss/list"
+  },
+  {
    "url": "http://blog.csdn.net/Luoshengyang/rss/list",
    "title": "老罗的Android之旅",
    "error": "HTTPError: 521 Server Error:  for url: http://blog.csdn.net/Luoshengyang/rss/list"
@@ -89,14 +94,14 @@
    "error": "HTTPError: 521 Server Error:  for url: http://blog.csdn.net/Roland_Sun/rss/list"
   },
   {
-   "url": "http://blog.csdn.net/Tjxin_xd/rss/list",
-   "title": "Tjxin_xd的专栏",
-   "error": "HTTPError: 521 Server Error:  for url: http://blog.csdn.net/Tjxin_xd/rss/list"
-  },
-  {
    "url": "http://blog.csdn.net/aomandeshangxiao/rss/list",
    "title": "傲慢的上校的专栏",
    "error": "HTTPError: 521 Server Error:  for url: http://blog.csdn.net/aomandeshangxiao/rss/list"
+  },
+  {
+   "url": "http://blog.csdn.net/ariesjzj/rss/list",
+   "title": "世事难料，保持低调",
+   "error": "HTTPError: 521 Server Error:  for url: http://blog.csdn.net/ariesjzj/rss/list"
   },
   {
    "url": "http://blog.csdn.net/autohacker/rss/list",
@@ -202,6 +207,11 @@
    "url": "http://blog.csdn.net/u012528173/rss/list",
    "title": "太阳风的专栏",
    "error": "HTTPError: 521 Server Error:  for url: http://blog.csdn.net/u012528173/rss/list"
+  },
+  {
+   "url": "http://blog.csdn.net/winsunxu/rss/list",
+   "title": "深度技术安全",
+   "error": "HTTPError: 521 Server Error:  for url: http://blog.csdn.net/winsunxu/rss/list"
   },
   {
    "url": "http://blog.csdn.net/xianming01/rss/list",
@@ -366,7 +376,7 @@
   {
    "url": "http://hexblog.com/index.xml",
    "title": "Comments on: Hex-Rays Blog",
-   "error": "ConnectTimeout: HTTPConnectionPool(host='hexblog.com', port=80): Max retries exceeded with url: /index.xml (Caused by ConnectTimeoutError(<HTTPConnection(host='hexblog.com', port=80) at 0x7fce5c37f9b0"
+   "error": "ConnectTimeout: HTTPConnectionPool(host='hexblog.com', port=80): Max retries exceeded with url: /index.xml (Caused by ConnectTimeoutError(<HTTPConnection(host='hexblog.com', port=80) at 0x7fbd5c6c27e0"
   },
   {
    "url": "http://idoge.cc/index.php/feed",
@@ -414,6 +424,11 @@
    "error": "ReadTimeout: HTTPConnectionPool(host='misty.moe', port=80): Read timed out. (read timeout=15)"
   },
   {
+   "url": "http://mosaicsecurity.com/feed/",
+   "title": "Mosaic Security Research",
+   "error": "HTTPError: 429 Client Error: Too Many Requests for url: https://mosaicsecurity.com/feed/"
+  },
+  {
    "url": "http://mxny.org/feed",
    "title": "在麦香浓郁的田野上",
    "error": "ConnectionError: HTTPConnectionPool(host='mxny.org', port=80): Max retries exceeded with url: /feed (Caused by NameResolutionError(\"HTTPConnection(host='mxny.org', port=80): Failed to resolve 'mxny.or"
@@ -436,7 +451,7 @@
   {
    "url": "http://r3start.net/index.php/feed",
    "title": "R3start",
-   "error": "ConnectTimeout: HTTPConnectionPool(host='r3start.net', port=80): Max retries exceeded with url: /index.php/feed (Caused by ConnectTimeoutError(<HTTPConnection(host='r3start.net', port=80) at 0x7fce5c6"
+   "error": "ConnectTimeout: HTTPConnectionPool(host='r3start.net', port=80): Max retries exceeded with url: /index.php/feed (Caused by ConnectTimeoutError(<HTTPConnection(host='r3start.net', port=80) at 0x7fbd5c1"
   },
   {
    "url": "http://rcoil.me/atom.xml",
@@ -526,7 +541,7 @@
   {
    "url": "http://wjlshare.com/feed",
    "title": "天下大木头",
-   "error": "ValueError: 返回的是 HTML 页面，不是 RSS/Atom（源可能已失效或被 WAF 拦截）"
+   "error": "ConnectTimeout: HTTPConnectionPool(host='wjlshare.com', port=80): Max retries exceeded with url: /feed (Caused by ConnectTimeoutError(<HTTPConnection(host='wjlshare.com', port=80) at 0x7fbd5cd31b80>, "
   },
   {
    "url": "http://wonderkun.cc/index.html/?feed=rss2",
@@ -561,7 +576,7 @@
   {
    "url": "http://www.bugsafe.cn/feed/",
    "title": "Poacher's Blog",
-   "error": "ConnectTimeout: HTTPConnectionPool(host='www.bugsafe.cn', port=80): Max retries exceeded with url: /feed/ (Caused by ConnectTimeoutError(<HTTPConnection(host='www.bugsafe.cn', port=80) at 0x7fce3c9e56"
+   "error": "ConnectTimeout: HTTPConnectionPool(host='www.bugsafe.cn', port=80): Max retries exceeded with url: /feed/ (Caused by ConnectTimeoutError(<HTTPConnection(host='www.bugsafe.cn', port=80) at 0x7fbd5c9edb"
   },
   {
    "url": "http://www.daveconroy.com/feed/",
@@ -591,12 +606,12 @@
   {
    "url": "http://www.icewall.pl/?feed=rss2",
    "title": "Icewall's blog",
-   "error": "ConnectTimeout: HTTPConnectionPool(host='www.icewall.pl', port=80): Max retries exceeded with url: /?feed=rss2 (Caused by ConnectTimeoutError(<HTTPConnection(host='www.icewall.pl', port=80) at 0x7fce5"
+   "error": "ConnectTimeout: HTTPConnectionPool(host='www.icewall.pl', port=80): Max retries exceeded with url: /?feed=rss2 (Caused by ConnectTimeoutError(<HTTPConnection(host='www.icewall.pl', port=80) at 0x7fbd7"
   },
   {
    "url": "http://www.inbreak.net/feed",
    "title": "空虚浪子心的灵魂",
-   "error": "ConnectTimeout: HTTPConnectionPool(host='www.inbreak.net', port=80): Max retries exceeded with url: /feed (Caused by ConnectTimeoutError(<HTTPConnection(host='www.inbreak.net', port=80) at 0x7fce3ce26"
+   "error": "ConnectTimeout: HTTPConnectionPool(host='www.inbreak.net', port=80): Max retries exceeded with url: /feed (Caused by ConnectTimeoutError(<HTTPConnection(host='www.inbreak.net', port=80) at 0x7fbd5cbfa"
   },
   {
    "url": "http://www.infosecisland.com/rss.html",
@@ -636,7 +651,7 @@
   {
    "url": "http://www.nynaeve.net/?feed=rss2",
    "title": "Nynaeve » Feed (http://www.nynaeve.net)",
-   "error": "ConnectTimeout: HTTPConnectionPool(host='www.nynaeve.net', port=80): Max retries exceeded with url: /?feed=rss2 (Caused by ConnectTimeoutError(<HTTPConnection(host='www.nynaeve.net', port=80) at 0x7fc"
+   "error": "ConnectTimeout: HTTPConnectionPool(host='www.nynaeve.net', port=80): Max retries exceeded with url: /?feed=rss2 (Caused by ConnectTimeoutError(<HTTPConnection(host='www.nynaeve.net', port=80) at 0x7fb"
   },
   {
    "url": "http://www.pang0lin.com/?feed=rss2",
@@ -726,17 +741,17 @@
   {
    "url": "https://aptw.tf/feed.xml",
    "title": "APT::WTF - APTortellini’s blog",
-   "error": "ConnectTimeout: HTTPSConnectionPool(host='aptw.tf', port=443): Max retries exceeded with url: /feed.xml (Caused by ConnectTimeoutError(<HTTPSConnection(host='aptw.tf', port=443) at 0x7fce4c5a2bd0>, 'C"
+   "error": "ConnectTimeout: HTTPSConnectionPool(host='aptw.tf', port=443): Max retries exceeded with url: /feed.xml (Caused by ConnectTimeoutError(<HTTPSConnection(host='aptw.tf', port=443) at 0x7fbd70473b90>, 'C"
   },
   {
    "url": "https://avleonov.com/feed/",
    "title": "Alexander V. Leonov",
-   "error": "ConnectTimeout: HTTPSConnectionPool(host='avleonov.com', port=443): Max retries exceeded with url: /feed/ (Caused by ConnectTimeoutError(<HTTPSConnection(host='avleonov.com', port=443) at 0x7fce5c38a0"
+   "error": "ConnectTimeout: HTTPSConnectionPool(host='avleonov.com', port=443): Max retries exceeded with url: /feed/ (Caused by ConnectTimeoutError(<HTTPSConnection(host='avleonov.com', port=443) at 0x7fbd70f80e"
   },
   {
    "url": "https://blog.0day.rocks/feed",
    "title": "Just another infosec blog type of thing - Medium",
-   "error": "ConnectTimeout: HTTPSConnectionPool(host='blog.0day.rocks', port=443): Max retries exceeded with url: /feed (Caused by ConnectTimeoutError(<HTTPSConnection(host='blog.0day.rocks', port=443) at 0x7fce5"
+   "error": "ConnectTimeout: HTTPSConnectionPool(host='blog.0day.rocks', port=443): Max retries exceeded with url: /feed (Caused by ConnectTimeoutError(<HTTPSConnection(host='blog.0day.rocks', port=443) at 0x7fbd7"
   },
   {
    "url": "https://blog.0x3a.com/rss#_=_",
@@ -787,6 +802,11 @@
    "url": "https://blog.grimm-co.com/feeds/posts/default?alt=rss",
    "title": "GRIMM Blog",
    "error": "ConnectionError: HTTPSConnectionPool(host='blog.grimm-co.com', port=443): Max retries exceeded with url: /feeds/posts/default?alt=rss (Caused by NameResolutionError(\"HTTPSConnection(host='blog.grimm-c"
+  },
+  {
+   "url": "https://blog.harmj0y.net/feed/",
+   "title": "harmj0y",
+   "error": "HTTPError: 500 Server Error: Internal Server Error for url: https://blog.harmj0y.net/feed/"
   },
   {
    "url": "https://blog.innerht.ml/rss/",
@@ -1017,6 +1037,11 @@
    "url": "https://hacktech.cn/atom.xml",
    "title": "Akkuman 的博客",
    "error": "ConnectionError: HTTPSConnectionPool(host='hacktech.cn', port=443): Max retries exceeded with url: /atom.xml (Caused by NameResolutionError(\"HTTPSConnection(host='hacktech.cn', port=443): Failed to re"
+  },
+  {
+   "url": "https://her-cat.com/posts/index.xml",
+   "title": "她和她的猫",
+   "error": "ChunkedEncodingError: (\"Connection broken: BrokenPipeError(32, 'Broken pipe')\", BrokenPipeError(32, 'Broken pipe'))"
   },
   {
    "url": "https://highgrowthengineering.substack.com/feed",
@@ -1511,12 +1536,12 @@
   {
    "url": "https://xargin.com/rss/",
    "title": "No Headback",
-   "error": "ConnectTimeout: HTTPSConnectionPool(host='xargin.com', port=443): Max retries exceeded with url: /rss/ (Caused by ConnectTimeoutError(<HTTPSConnection(host='xargin.com', port=443) at 0x7fce5fbb3680>, "
+   "error": "ConnectTimeout: HTTPSConnectionPool(host='xargin.com', port=443): Max retries exceeded with url: /rss/ (Caused by ConnectTimeoutError(<HTTPSConnection(host='xargin.com', port=443) at 0x7fbd7a747590>, "
   },
   {
    "url": "https://xcxmiku.com/atom.xml",
    "title": "小晨曦",
-   "error": "ConnectTimeout: HTTPSConnectionPool(host='xcxmiku.com', port=443): Max retries exceeded with url: /atom.xml (Caused by ConnectTimeoutError(<HTTPSConnection(host='xcxmiku.com', port=443) at 0x7fce5c31d"
+   "error": "ConnectTimeout: HTTPSConnectionPool(host='xcxmiku.com', port=443): Max retries exceeded with url: /atom.xml (Caused by ConnectTimeoutError(<HTTPSConnection(host='xcxmiku.com', port=443) at 0x7fbd70453"
   },
   {
    "url": "https://xmao.me/feed/",
