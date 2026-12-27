@@ -512,3 +512,16 @@ def test_no_seatalk_webhook_token_in_repository():
         if pattern.search(p.read_bytes()):
             leaks.append(str(p.relative_to(root)))
     assert leaks == []
+
+
+def test_new_category_created_by_feed_add_is_rendered_from_day_data(run, capsys):
+    """票 19：新建分类只出现在数据的 categories 里（排在综合前面），推送端不用改代码就能显示。"""
+    day = fixture_json("feed/2026-12-27.json")
+    cats = [c for c in day["categories"] if c["id"] != "misc"]
+    day["categories"] = cats + [{"id": "c-30caea", "name": "供应链安全"}, {"id": "misc", "name": "综合"}]
+    day["items"][0]["category"] = "c-30caea"
+    title = day["items"][0]["title"]
+    run(["preview", "2026-12-27"], site=FakeSite({f"{SITE}/feed/2026-12-27.json": day}))
+    out = capsys.readouterr().out
+    i = out.index("供应链安全")
+    assert out.index("综合") > i and title[:20] in out[i:out.index("综合")]

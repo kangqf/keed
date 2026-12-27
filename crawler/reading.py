@@ -14,11 +14,7 @@
 from __future__ import annotations
 
 import html
-import os
-import random
 import re
-import subprocess
-import time
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -26,90 +22,23 @@ from urllib.parse import urlsplit
 import requests
 
 from .fetch import IMAGE_MAX_BYTES, Getter, ImageGetter, http_get, http_get_image, http_get_page, parse_feed
+from .gh import PUBLISH_ATTEMPTS, GitHubClient, GitRepo, is_owner_command, publish_with_retry
 from .images import ImageError, to_png
 from .paras import (IMAGE_MAX_COUNT, IMG, IMG_MARK, TOO_MANY_IMAGES, ImageRef, html_to_paras, img_placeholder,
                     is_tiny)
-from .site import SCHEMA_VERSION, dump_json, html_page, load_json
+from .site import READ_PREFIX, SCHEMA_VERSION, dump_json, html_page, load_json
 from .util import clip, html_to_text, make_id, normalize_url, now_local, tz
 
-READ_PREFIX = "read:"
 FULLTEXT_MIN_CHARS = 500   # feed 自带正文的纯文本超过这个长度才算全文
 PAGE_MIN_CHARS = 200       # 原网页提取出的正文少于这个长度视为失败（挑战页、登录页等）
 WECHAT_HOSTS = ("mp.weixin.qq.com", "weixin.qq.com")
 _ID_RE = re.compile(r"^read:\s*([0-9a-f]{12})(?![0-9a-f])")
 
 
-# ---------------------------------------------------------------- GitHub 客户端
-
-class GitHubClient:
-    """GitHub REST API 的最小封装（requests）。token 来自环境变量 GITHUB_TOKEN。"""
-
-    API = "https://api.github.com"
-
-    def __init__(self, repo: str, token: str, session: requests.Session | None = None):
-        self.repo = repo
-        self.s = session or requests.Session()
-        self.s.headers.update({
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "keed-reading",
-        })
-
-    @classmethod
-    def from_env(cls, repo: str) -> "GitHubClient":
-        token = os.environ.get("GITHUB_TOKEN", "")
-        if not token:
-            raise SystemExit("缺少环境变量 GITHUB_TOKEN")
-        return cls(repo, token)
-
-    def _req(self, method: str, path: str, **kw):
-        r = self.s.request(method, f"{self.API}/repos/{self.repo}{path}", timeout=20, **kw)
-        r.raise_for_status()
-        return r
-
-    def get_issue(self, number: int) -> dict:
-        return self._req("GET", f"/issues/{number}").json()
-
-    def list_open_read_issues(self, creator: str) -> list[dict]:
-        """creator 创建的、打开的、标题以 read: 开头的 issue（不含 PR），按创建时间倒序。"""
-        return self._list_read_issues("open", creator)
-
-    def list_closed_read_issues(self, creator: str) -> list[dict]:
-        """creator 创建的、已关闭的、标题以 read: 开头的 issue（不含 PR），按创建时间倒序（不是关闭时间）。"""
-        return self._list_read_issues("closed", creator)
-
-    def _list_read_issues(self, state: str, creator: str) -> list[dict]:
-        """GET /repos/{repo}/issues?state=..&creator=..，每页 100 条翻到最后一页；接口会混入 PR，这里排除。"""
-        out: list[dict] = []
-        page = 1
-        while True:
-            batch = self._req("GET", "/issues", params={
-                "state": state, "creator": creator, "per_page": 100, "page": page,
-                "sort": "created", "direction": "desc",
-            }).json()
-            for it in batch:
-                if "pull_request" in it:
-                    continue
-                if (it.get("title") or "").startswith(READ_PREFIX):
-                    out.append(it)
-            if len(batch) < 100:
-                return out
-            page += 1
-
-    def set_title(self, number: int, title: str) -> None:
-        self._req("PATCH", f"/issues/{number}", json={"title": title})
-
-    def comment(self, number: int, body: str) -> None:
-        self._req("POST", f"/issues/{number}/comments", json={"body": body})
-
-
 # ---------------------------------------------------------------- 入口
 
 def is_read_issue(issue: dict, owner: str) -> bool:
-    login = ((issue.get("user") or {}).get("login") or "")
-    return (bool(owner) and login == owner and "pull_request" not in issue
-            and (issue.get("title") or "").startswith(READ_PREFIX))
+    return is_owner_command(issue, owner, (READ_PREFIX,))
 
 
 def parse_issue_id(title: str) -> str | None:
@@ -120,7 +49,7 @@ def parse_issue_id(title: str) -> str | None:
 def handle_issue(data_dir: Path, cfg: dict, number: int, gh=None, getter: Getter = http_get,
                  page_getter: Getter = http_get_page, now=None, repo=None,
                  image_getter: ImageGetter | None = None) -> int:
-    """处理一个 issue 事件。repo（GitRepo 或同接口的对象）不为空时，处理完把 data 分支推送上去（见 publish）。
+    """处理一个 issue 事件。repo（DataRepo 或同接口的对象）不为空时，处理完把 data 分支推送上去（见 publish）。
     image_getter 是图片下载函数（签名同 fetch.http_get_image），默认真实下载。"""
     image_getter = image_getter or http_get_image   # 运行时取默认值（测试里统一替换成不联网的假实现）
     data_dir = Path(data_dir)
@@ -138,73 +67,28 @@ def handle_issue(data_dir: Path, cfg: dict, number: int, gh=None, getter: Getter
     return 0
 
 
-PUBLISH_ATTEMPTS = 5
-
-
 def publish(data_dir: Path, cfg: dict, gh, repo, message: str, now=None, attempts: int = PUBLISH_ATTEMPTS) -> None:
-    """把本次运行写的文件推送到 data 分支。
+    """把本次运行写的文件推送到 data 分支（gh.publish_with_retry）。
 
-    精读运行按 issue 各自一个并发组，可能和别的精读运行、每日抓取同时写 data 分支。每次尝试：
-    拉取并 rebase 到远端最新版本 → 在 rebase 后的内容上，用 GitHub API 的打开 issue 和分支上现有的全文文件
-    重新生成 reading.json / done.json / reading.html → 提交 → 推送；远端在这期间又前进了就重来，最多 attempts 次。
+    精读运行按 issue 各自一个并发组，可能和别的精读运行、每日抓取同时写 data 分支。先把本次写的全文提交，
+    然后每次尝试：拉取并 rebase 到远端最新版本 → 在 rebase 后的内容上，用 GitHub API 的 issue 和分支上现有的全文文件
+    重新生成 reading.json / done.json / reading.html → 提交 → 推送；远端在这期间又前进了就重来。
     待读列表永远不取本次运行的局部结果，所以无论运行之间怎样交错，最后一次成功推送的列表都是完整的。
     """
     repo.save(message)
-    for attempt in range(1, attempts + 1):
-        repo.sync()
+
+    def step():
         rebuild_reading(data_dir, cfg, gh=gh, now=now)
-        repo.save(message)
-        if repo.push():
-            print(f"[+] 已推送 data 分支（第 {attempt} 次尝试）")
-            return
-        print(f"[!] 推送被拒绝（远端有新提交），第 {attempt} 次，稍后重试")
-        if attempt < attempts:
-            repo.wait(attempt)
-    raise RuntimeError(f"推送 data 分支失败：重试 {attempts} 次后远端仍在变化")
+        return message, None
+
+    publish_with_retry(repo, step, attempts)
 
 
-class GitRepo:
-    """data 分支检出目录的 git 操作（publish 用）。推送凭据来自 actions/checkout 写入的配置。"""
+class DataRepo(GitRepo):
+    """data 分支检出目录（publish 用）：拉取后 rebase，提交全部改动。"""
 
     def __init__(self, path: Path, remote: str = "origin", branch: str = "data"):
-        self.path, self.remote, self.branch = Path(path), remote, branch
-        self._msg = "data: 更新"
-
-    def _git(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
-        r = subprocess.run(["git", *args], cwd=self.path, capture_output=True, text=True)
-        if check and r.returncode != 0:
-            raise RuntimeError(f"git {' '.join(args)} 失败：{r.stderr.strip()[:500]}")
-        return r
-
-    def save(self, message: str) -> None:
-        self._msg = message
-        self._git("add", "-A")
-        if self._git("diff", "--cached", "--quiet", check=False).returncode != 0:
-            self._git("commit", "-q", "-m", message)
-
-    def sync(self) -> None:
-        upstream = f"{self.remote}/{self.branch}"
-        self._git("fetch", "-q", self.remote, f"+refs/heads/{self.branch}:refs/remotes/{upstream}")
-        base = self._git("merge-base", "HEAD", upstream).stdout.strip()
-        if int(self._git("rev-list", "--count", f"{base}..HEAD").stdout.strip() or 0) > 1:
-            # 之前的尝试留下了多个本地提交：压成一个再 rebase
-            self._git("reset", "-q", "--soft", base)
-            self._git("commit", "-q", "-m", self._msg)
-        # -X theirs：rebase 里 theirs 指正在重放的本地提交。只可能在 reading.json / done.json / reading.html 上冲突，
-        # 反正马上会在 rebase 后的内容上重新生成，所以取哪一边都无所谓，只要不中断。
-        r = self._git("rebase", "-q", "-X", "theirs", upstream, check=False)
-        if r.returncode != 0:
-            self._git("rebase", "--abort", check=False)
-            raise RuntimeError(f"rebase 失败：{r.stderr.strip()[:500]}")
-
-    def push(self) -> bool:
-        r = self._git("push", "-q", self.remote, f"HEAD:refs/heads/{self.branch}", check=False)
-        if r.returncode != 0:
-            print(f"[!] git push：{r.stderr.strip()[:300]}")
-        return r.returncode == 0
-
-    def wait(self, attempt: int) -> None:
-        time.sleep(attempt * 3 + random.uniform(0, 2))
+        super().__init__(path, branch, remote, rebase=True)
 
 
 def rebuild_reading(data_dir: Path, cfg: dict, gh=None, now=None) -> dict:

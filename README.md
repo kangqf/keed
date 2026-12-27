@@ -11,6 +11,7 @@
 - `config/rss/*.opml`：订阅源合集的本地副本（CustomRSS 是自己的源，最先加载；其余 4 个由每周工作流从上游更新）
 - `.github/workflows/daily.yml`：每天北京时间 07:30 抓取（也可手动触发），结果提交到 `data` 分支
 - `config/blocked_feeds.txt`、`config/blocked_groups.txt`：屏蔽列表（由 `feed-:` / `group-:` issue 命令维护，也可手工编辑），加载时和 keed.yml 的 `exclude_feeds` / `exclude_groups` 合并
+- `config/categories_extra.txt`：`feed+:` 新建的分类（排在「综合」前面）；`config/feed_effects.json`：每个命令 issue 做过的改动（撤销时用），都是机器维护
 - `.github/workflows/feed.yml`：订阅源 issue 命令（见下面的「用 issue 管理订阅源」），改完配置提交到 `main`
 - `.github/workflows/refresh-opml.yml`：每周一北京时间 09:00 从上游更新 OPML，有变化就开（或更新）`bot/refresh-opml` 分支的 PR；上游源数量少于 10 个时视为异常并跳过
 - `tests/`：pytest。`tests/fixtures/site/` 是跨端 JSON 样本（站点索引 + 周六/周日/周一三天列表），推送端和阅读器的测试直接使用；由 `tests/test_fixtures_contract.py` 生成并校验，抓取端输出格式有意变化后用 `KEED_UPDATE_FIXTURES=1 python -m pytest tests/test_fixtures_contract.py` 重新生成
@@ -41,14 +42,14 @@
 
 | 标题 | 作用 |
 | --- | --- |
-| `feed+: <url> [分类id]` | 添加订阅源。`<url>` 可以是 RSS/Atom 地址，也可以是网站首页（自动从 `<link rel="alternate" type="application/rss+xml\|atom+xml">` 发现，有多个时优先 RSS，再按出现顺序，其他候选列在回复里）。分类id 可选：`vuln` `web` `redteam` `binary` `mobile` `threat` `cloud` `misc`，填了就把这个源固定到该分类 |
+| `feed+: <url> [分类]` | 添加订阅源。`<url>` 可以是 RSS/Atom 地址，也可以是网站首页（自动从 `<link rel="alternate" type="application/rss+xml\|atom+xml">` 发现，有多个时优先 RSS，再按出现顺序，其他候选列在回复里）。分类可选，填了就把这个源固定到该分类：可以写现有分类的 id（`vuln` `web` `redteam` `binary` `mobile` `threat` `cloud` `misc`）或名称（如 `Web 安全`，忽略空格和大小写）；都不是就**新建一个分类**，名称就是 URL 后面的整段文字（可以有空格），例如 `feed+: https://example.com/feed 供应链安全` |
 | `feed-: <url>` | 屏蔽一个订阅源（按规范化 URL 精确匹配，不是子串） |
 | `group-: <合集名>/<分组名>` | 屏蔽整个 OPML 分组，例如 `group-: CyberSecurityRSS/Dev`（合集名是 keed.yml 里 sources 的 name，大小写不限） |
 
 - 解析是宽松的：多余空格、用 `<>` 包起来的 URL、大写的分类id 都可以，例如 `feed+:  <https://example.com/>  WEB`。
-- `feed+` 会先试抓：成功时回复源标题、最近 5 篇标题和每篇会被分到的类，写入 `config/rss/CustomRSS.opml`（outline 带 `keedCategory`、`keedIssue` 属性），然后关闭 issue。已经订阅过（任何合集里有同样的规范化 URL）、返回 HTML 且发现不了 RSS、超时、解析失败、分类id 无效时，只回复原因、不改配置、issue 保持打开（改标题后关闭再重新打开即可重试）。这个源之前被 `feed-` 屏蔽过的，添加时顺便解除屏蔽。
+- `feed+` 会先试抓：成功时回复源标题、最近 5 篇标题和每篇会被分到的类，写入 CustomRSS 合集的 OPML（keed.yml 里 `CustomRSS` 那一项的 file；outline 带 `keedCategory`、`keedIssue` 属性），新建分类时写进 `config/categories_extra.txt` 并在回复里写明「新建了分类 X（id）」，然后关闭 issue。已经订阅过（任何合集里有同样的规范化 URL）、返回 HTML 且发现不了 RSS、超时、解析失败时，只回复原因、不改配置、issue 保持打开（改标题后关闭再重新打开即可重试）。这个源之前被 `feed-` 屏蔽过的，添加时顺便解除屏蔽；它所在的分组被整组屏蔽，或者命中 keed.yml 的 `exclude_feeds` 时不添加，回复里会说是哪个 issue 屏蔽的（撤销那个 issue 即可）或需要手动编辑 keed.yml。
 - `feed-` / `group-` 写入 `config/blocked_feeds.txt` / `config/blocked_groups.txt`（行尾 `# #<issue>`），回复这个源或分组近 7 天被收录了多少篇，然后关闭 issue；已经屏蔽过的回复「无需操作」并关闭。
-- **撤销**：重新打开一个已经生效的命令 issue，会删掉这个 issue 自己写入的那一条（OPML 里 `keedIssue` 相同的 outline，或行尾 `# #<编号>` 相同的屏蔽行），回复后再关闭。
+- **撤销**：每个命令实际做过的改动都记在 `config/feed_effects.json`。重新打开一个已经生效的命令 issue = 撤销：按记录把这个 issue 自己的改动逐条反做（删掉它添加的 OPML 行、屏蔽行和没人再用的新分类，恢复它删掉的屏蔽行），打上 `undone` 标签后关闭。带 `undone` 标签的 issue 再重新打开 = 重新执行命令（成功后去掉 `undone`）。例如 #1 `feed-` X、#2 `feed+` X：撤销 #2，X 恢复为被 #1 屏蔽；撤销 #1，X 保持不屏蔽（以后撤销 #2 也不会再恢复 #1 的屏蔽）。完整规则见 spec。
 - 只处理 owner 开的 issue（工作流 `if` 和 Python 各检查一次）。也可以到 Actions → feed → Run workflow 填 issue 编号重试。
 
 ## 本机推送部署

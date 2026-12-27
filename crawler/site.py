@@ -18,18 +18,25 @@ def rank_key(it: dict, long_chars: int):
 MARK_TITLE_MAX = 120   # 预填 issue 标题里文章标题的最大字符数（m.html 脚本里同一个值）
 TITLE_INDEX_DAYS = 14  # docs/titles/ 分片覆盖最近多少天（推送端最多回看 7 天）
 
+# issue 命令的标题前缀（只在这里定义）：精读 read:；订阅源 feed+: / feed-: / group-:（票 17）。
+# .github/workflows/*.yml 的 if 条件里写着同样的前缀（tests/test_feed_workflow.py 校验一致），
+# sources.html 的脚本用的前缀由 sources_page 从这里写进页面。
+READ_PREFIX = "read:"
+FEED_ADD = "feed+:"
+FEED_BLOCK = "feed-:"
+GROUP_BLOCK = "group-:"
+FEED_PREFIXES = (FEED_ADD, FEED_BLOCK, GROUP_BLOCK)
+FEED_LABEL = "feed"    # 订阅源命令 issue 的标签
+
 
 def mark_title(item_id: str, title: str = "") -> str:
     """精读 issue 的标题：`read: <id> <文章标题>`。工作流只认前面的 id，后面的标题方便在新建页一眼看出是哪篇。"""
     t = " ".join((title or "").split())[:MARK_TITLE_MAX]
-    return f"read: {item_id} {t}".rstrip()
+    return f"{READ_PREFIX} {item_id} {t}".rstrip()
 
 
 def mark_url(repo: str, item_id: str, title: str = "") -> str:
     return f"https://github.com/{repo}/issues/new?labels=read&title=" + quote(mark_title(item_id, title), safe="")
-
-
-FEED_LABEL = "feed"   # 订阅源命令 issue 的标签（票 17）
 
 
 def feed_issue_base(repo: str) -> str:
@@ -37,20 +44,9 @@ def feed_issue_base(repo: str) -> str:
     return f"https://github.com/{repo}/issues/new?labels={FEED_LABEL}&title="
 
 
-def feed_add_url(repo: str, url: str, category: str = "") -> str:
-    """添加订阅源：`feed+: <url> [分类id]`（票 17 的命令格式）。"""
-    title = f"feed+: {url.strip()} {category.strip()}".rstrip()
-    return feed_issue_base(repo) + quote(title, safe="")
-
-
 def feed_block_url(repo: str, url: str) -> str:
-    """屏蔽订阅源：`feed-: <url>`。"""
-    return feed_issue_base(repo) + quote(f"feed-: {url.strip()}", safe="")
-
-
-def group_block_url(repo: str, collection: str, group: str) -> str:
-    """屏蔽 OPML 分组：`group-: <合集名>/<分组名>`。"""
-    return feed_issue_base(repo) + quote(f"group-: {collection}/{group}", safe="")
+    """屏蔽订阅源：`feed-: <url>`（每日网页的 🚫、健康页的「移除」）。"""
+    return feed_issue_base(repo) + quote(f"{FEED_BLOCK} {url.strip()}", safe="")
 
 
 def dump_json(path: Path, obj) -> None:

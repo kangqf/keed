@@ -1,38 +1,27 @@
 """订阅源管理页（票 18）：docs/sources.json + docs/sources.html。
 
 列出全部 OPML 里的订阅源（包括被屏蔽的），带近 7 天篇数、精读次数、最近一次抓取状态和屏蔽状态。
-屏蔽列表文件（票 17 约定，机器维护）：config/blocked_feeds.txt、config/blocked_groups.txt，
-读取用 sources.read_blocked_lines（和抓取端共用一份解析），行尾 `# #<issue>` 表示是哪个 issue 屏蔽的。
-keed.yml 的 exclude_groups（只按分组名，不分合集）、exclude_feeds（URL 子串）也算屏蔽，issue 为 null。
+是否屏蔽用 sources.Blocklist 判断（和抓取端共用：屏蔽列表文件 + keed.yml 的 exclude_feeds / exclude_groups），
+行尾 `# #<issue>` 表示是哪个 issue 屏蔽的，keed.yml 和手工行的 issue 为 null。「已屏蔽分组」直接来自屏蔽列表文件和 keed.yml。
 这里只读 OPML 和屏蔽列表，不改它们；去重规则与 sources.load_feeds 一致（被屏蔽的不占位，规范化 URL 相同的取先出现的）。
+页面脚本用的命令前缀来自 site.FEED_PREFIXES；分类列表（含 feed+ 新建的，票 19）写进 sources.json 和下拉框。
 """
 from __future__ import annotations
 
 import html
 import json
 import re
-import xml.etree.ElementTree as ET
 from datetime import date, timedelta
 from pathlib import Path
 
 from .fetch import FeedResult
-from .site import SCHEMA_VERSION, dump_json, feed_issue_base, html_page, load_json
-from .sources import BLOCKED_FEEDS_FILE, BLOCKED_GROUPS_FILE, parse_opml, read_blocked_lines
+from .site import FEED_ADD, FEED_BLOCK, GROUP_BLOCK, SCHEMA_VERSION, dump_json, feed_issue_base, html_page, load_json
+from .sources import Blocklist, read_collection
 from .util import normalize_url
 
 WEEK_FILES = 7    # 近 7 天 = 最近 7 份 docs/feed/<日期>.json（含今天）
 READ_LOOKUP_DAYS = 30
 BATCH = 100       # 页面每批渲染多少行（1600 个源在手机上也不卡）
-
-
-def _pins(text: str) -> dict[str, str]:
-    """OPML 里 outline 的 keedCategory 属性（票 17 固定分类）：{规范化 URL: 分类 id}。"""
-    pins = {}
-    for node in ET.fromstring(text.lstrip("\ufeff").encode("utf-8")).iter("outline"):
-        url = (node.get("xmlUrl") or node.get("xmlurl") or "").strip()
-        if url and node.get("keedCategory"):
-            pins[normalize_url(url)] = node.get("keedCategory").strip()
-    return pins
 
 
 def _feed_counts(docs: Path, today: date) -> tuple[dict[str, int], dict[str, str], str]:
@@ -72,68 +61,49 @@ def _read_counts(docs: Path, id_feed: dict[str, str]) -> dict[str, int]:
 
 def build_sources(docs: Path, cfg: dict, results: list[FeedResult], today: date, updated: str) -> dict:
     root = Path(cfg["_root"])
-    # 屏蔽列表的解析和匹配规则与 sources.load_feeds 一致（解析函数共用 sources.read_blocked_lines）
-    blocked_feeds = {normalize_url(v): n for v, n in read_blocked_lines(root / BLOCKED_FEEDS_FILE)}
-    blocked_groups = {v.lower(): n for v, n in read_blocked_lines(root / BLOCKED_GROUPS_FILE)}
-    cfg_groups = {x.lower() for x in cfg.get("exclude_groups", [])}
-    cfg_feeds = [x.lower() for x in cfg.get("exclude_feeds", [])]
+    blocks = Blocklist(cfg, root)
     status = {normalize_url(r.feed.url): ("ok" if r.ok else (r.error or "失败")) for r in results}
     week, id_feed, week_from = _feed_counts(docs, today)
     reads = _read_counts(docs, id_feed)
 
     def block_of(f) -> dict | None:
-        key = normalize_url(f.url)
-        if key in blocked_feeds:
-            return {"by": "feed", "issue": blocked_feeds[key]}
-        if any(x in f.url.lower() for x in cfg_feeds):
-            return {"by": "feed", "issue": None}
-        gk = f"{f.collection}/{f.group}".lower()
-        if f.group and gk in blocked_groups:
-            return {"by": "group", "issue": blocked_groups[gk]}
-        if f.group.lower() in cfg_groups:
-            return {"by": "group", "issue": None}
-        return None
+        b = blocks.block_of(f)
+        return {"by": b.by, "issue": b.issue} if b else None
 
     # 和 load_feeds 一样：没被屏蔽的先占位；只有屏蔽状态的 URL 才用它第一次出现的位置
-    picked: dict[str, tuple[int, object, dict | None, str]] = {}
+    picked: dict[str, tuple[int, object, dict | None]] = {}
+    every = []
     order = 0
     for src in cfg.get("sources", []):
         if src.get("enabled", True) is False:
             continue
-        path = root / src["file"]
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-            feeds, pins = parse_opml(text, src["name"]), _pins(text)
-        except (FileNotFoundError, ET.ParseError):
-            continue   # load_feeds 已经打印过原因
-        for f in feeds:
+        for f in read_collection(root, src) or []:   # 缺文件、上游 OPML 坏了：load_feeds 已经打印过原因
+            every.append(f)
             key = normalize_url(f.url)
             blk = block_of(f)
             prev = picked.get(key)
             if prev is None or (prev[2] is not None and blk is None):
-                picked[key] = (order, f, blk, pins.get(key, ""))
+                picked[key] = (order, f, blk)
             order += 1
 
     # 同一合集同一分组排在一起（按第一次出现的顺序），方便页面画分组标题
     rows = sorted(picked.items(), key=lambda kv: kv[1][0])
     group_pos: dict[tuple[str, str], int] = {}
-    for _, (_, f, _, _) in rows:
+    for _, (_, f, _) in rows:
         group_pos.setdefault((f.collection, f.group), len(group_pos))
     rows.sort(key=lambda kv: group_pos[(kv[1][1].collection, kv[1][1].group)])
 
-    out_feeds, groups = [], {}
-    for key, (_, f, blk, pin) in rows:
+    out_feeds = []
+    for key, (_, f, blk) in rows:
         e = {"url": f.url, "title": f.title, "collection": f.collection, "group": f.group}
-        if pin:
-            e["pin"] = pin
+        if f.category:
+            e["pin"] = f.category
         e.update({"week": week.get(key, 0), "read": reads.get(key, 0), "status": status.get(key), "blocked": blk})
         out_feeds.append(e)
-        if blk and blk["by"] == "group":
-            gk = (f.collection, f.group)
-            groups.setdefault(gk, {"collection": f.collection, "group": f.group, "issue": blk["issue"], "feeds": 0})
-            groups[gk]["feeds"] += 1
-    return {"v": SCHEMA_VERSION, "updated": updated, "week_from": week_from, "feeds": out_feeds,
-            "blocked_groups": list(groups.values())}
+    groups = [{**g, "feeds": sum(1 for f in every if blocks.matches_group(g, f))} for g in blocks.blocked_groups()]
+    return {"v": SCHEMA_VERSION, "updated": updated, "week_from": week_from,
+            "categories": [{"id": c["id"], "name": c["name"]} for c in cfg["categories"]],
+            "feeds": out_feeds, "blocked_groups": groups}
 
 
 def write_sources(docs: Path, cfg: dict, results: list[FeedResult], today: date, updated: str) -> dict:
@@ -151,19 +121,23 @@ def _js(v) -> str:
 # 主列表只放没被屏蔽的源：默认按分组（带分组标题和「屏蔽分组」），可按近 7 天篇数 / 精读次数 / 失败排序（相同的保持原顺序）；
 # 每批渲染 BATCH 行，「显示更多」按钮（支持 IntersectionObserver 的浏览器滚到底自动加载）。
 _SCRIPT = r"""(function(){
-var BASE=__BASE__,ISSUES=__ISSUES__,CATS=__CATS__,BATCH=__BATCH__;
+var BASE=__BASE__,ISSUES=__ISSUES__,CMD=__CMD__,BATCH=__BATCH__,NEWCAT=__NEWCAT__,CATS={};
 function $(id){return document.getElementById(id);}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){
 return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c];});}
 function issueUrl(t){return BASE+encodeURIComponent(t);}
 function link(u,t,cls){if(!/^https?:\/\//i.test(u))u="#";
 return '<a'+(cls?' class="'+cls+'"':'')+' href="'+esc(u)+'" target="_blank" rel="noopener">'+t+'</a>';}
-function by(issue){return issue?link(ISSUES+issue,"#"+issue):"配置文件";}
+function by(issue){return issue?link(ISSUES+issue,"#"+issue):"keed.yml 或手工编辑";}
+function trim(s){return String(s||"").replace(/\s+/g," ").replace(/^ | $/g,"");}
+$("addcat").addEventListener("change",function(){$("addnew").hidden=$("addcat").value!==NEWCAT;});
 $("add").addEventListener("submit",function(e){
 e.preventDefault();
-var u=String($("addurl").value||"").replace(/^\s+|\s+$/g,""),c=$("addcat").value,m=$("addmsg");
+var u=trim($("addurl").value),c=$("addcat").value,m=$("addmsg");
 if(!/^https?:\/\/\S+$/i.test(u)){m.textContent="请填写 http:// 或 https:// 开头的地址（RSS 地址或网站首页）。";return;}
-var url=issueUrl("feed+: "+u+(c?" "+c:""));
+if(c===NEWCAT){c=trim($("addnew").value);
+if(!c||c.indexOf("#")>=0){m.textContent="请填写新分类名（不能含 #），例如：供应链安全。";return;}}
+var url=issueUrl(CMD.add+" "+u+(c?" "+c:""));
 window.open(url,"_blank");
 m.innerHTML="已打开 GitHub 新建 issue，提交后由 Action 试抓并写入配置；没有打开就"+link(url,"点这里")+"。";});
 var all=[],shown=[],n=0,grouped=true,last=null,gcount={},summary="";
@@ -172,7 +146,7 @@ function key(f,s){return s==="week"?f.week:s==="read"?f.read:(failed(f)?1:0);}
 function gk(f){return f.collection+"\n"+f.group;}
 function header(f){
 var h='<li class="g"><b>'+esc(f.collection)+(f.group?" / "+esc(f.group):"（未分组）")+'</b> <span class="sub">('+gcount[gk(f)]+')</span>';
-if(f.group)h+=" "+link(issueUrl("group-: "+f.collection+"/"+f.group),"屏蔽分组","act");
+if(f.group)h+=" "+link(issueUrl(CMD.group+" "+f.collection+"/"+f.group),"屏蔽分组","act");
 return h+"</li>";}
 function status(f){
 if(f.status==="ok")return "✓ 正常";
@@ -182,7 +156,7 @@ function row(f){
 var meta=(grouped?"":esc(f.collection+(f.group?" / "+f.group:""))+" · ")+"近 7 天 "+f.week+" 篇 · 精读 "+f.read+" · "+status(f);
 return '<li data-url="'+esc(f.url)+'">'+link(f.url,esc(f.title||f.url))+
 (f.pin?' <span class="sub">固定：'+esc(CATS[f.pin]||f.pin)+"</span>":"")+" "+
-link(issueUrl("feed-: "+f.url),"屏蔽","act")+'<div class="m">'+esc(f.url)+'</div><div class="m">'+meta+"</div></li>";}
+link(issueUrl(CMD.block+" "+f.url),"屏蔽","act")+'<div class="m">'+esc(f.url)+'</div><div class="m">'+meta+"</div></li>";}
 function more(){
 var end=Math.min(n+BATCH,shown.length),h="";
 for(;n<end;n++){var f=shown[n];if(grouped&&gk(f)!==last){last=gk(f);h+=header(f);}h+=row(f);}
@@ -199,7 +173,7 @@ more();}
 function blocked(d){
 var h="",gs=d.blocked_groups||[];
 for(var i=0;i<gs.length;i++){var g=gs[i];
-h+="<li><b>"+esc(g.collection+" / "+g.group)+'</b> <span class="sub">（整组 '+g.feeds+" 个源）</span> · "+by(g.issue)+"</li>";}
+h+="<li><b>"+esc(g.collection==null?g.group+"（所有合集）":g.collection+" / "+g.group)+'</b> <span class="sub">（整组 '+g.feeds+" 个源）</span> · "+by(g.issue)+"</li>";}
 for(i=0;i<all.length;i++){var f=all[i];if(!f.blocked||f.blocked.by!=="feed")continue;
 h+="<li>"+link(f.url,esc(f.title||f.url))+" · "+by(f.blocked.issue)+'<div class="m">'+esc(f.url)+"</div></li>";}
 $("blocked").innerHTML=h?"<ul>"+h+"</ul>":'<p class="sub">没有屏蔽的源或分组。</p>';}
@@ -210,7 +184,8 @@ if(typeof IntersectionObserver==="function"){
 new IntersectionObserver(function(es){if(es[0].isIntersecting&&n<shown.length)more();}).observe($("more"));}
 if(typeof fetch!=="function"){$("msg").textContent="浏览器不支持 fetch，无法加载订阅源列表。";return;}
 fetch("sources.json",{cache:"no-store"}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
-.then(function(d){all=d.feeds||[];gcount={};var nb=0;
+.then(function(d){all=d.feeds||[];gcount={};var nb=0,cs=d.categories||[];
+for(var j=0;j<cs.length;j++)CATS[cs[j].id]=cs[j].name;
 for(var i=0;i<all.length;i++){var f=all[i];if(f.blocked){nb++;continue;}gcount[gk(f)]=(gcount[gk(f)]||0)+1;}
 summary="共 "+all.length+" 个源（已屏蔽 "+nb+"）· 近 7 天从 "+d.week_from+" 起 · 更新于 "+d.updated;
 render();blocked(d);})
@@ -218,25 +193,33 @@ render();blocked(d);})
 })();"""
 
 
+NEW_CATEGORY = "__new__"   # 下拉框「新分类…」的值（票 19）
+
+
 def _write_sources_html(docs: Path, cfg: dict) -> None:
     repo = cfg.get("repo", "")
     cats = [(c["id"], c["name"]) for c in cfg["categories"]]
     script = (_SCRIPT.replace("__BASE__", _js(feed_issue_base(repo)))
               .replace("__ISSUES__", _js(f"https://github.com/{repo}/issues/"))
-              .replace("__CATS__", _js(dict(cats))).replace("__BATCH__", str(BATCH)))
-    options = '<option value="">自动分类</option>' + "".join(
+              .replace("__CMD__", _js({"add": FEED_ADD, "block": FEED_BLOCK, "group": GROUP_BLOCK}))
+              .replace("__NEWCAT__", _js(NEW_CATEGORY)).replace("__BATCH__", str(BATCH)))
+    options = ('<option value="">自动分类</option>' + "".join(
         f'<option value="{html.escape(i)}">{html.escape(n)}</option>' for i, n in cats)
+        + f'<option value="{NEW_CATEGORY}">新分类…</option>')
     body = (
         '<nav class="sub"><a href="index.html">← 全部日期</a></nav>'
         "<h1>keed · 订阅源</h1>"
         '<form id="add" class="add"><h2>添加订阅源</h2>'
         '<input id="addurl" type="url" inputmode="url" placeholder="RSS 地址或网站首页" autocomplete="off">'
-        f'<select id="addcat">{options}</select><button type="submit">添加</button>'
-        '<p id="addmsg" class="sub">会打开 GitHub 新建 issue（标题 <code>feed+: 地址 [分类]</code>），'
-        "提交后由 Action 试抓并写入配置，第二天抓取生效。</p></form>"
+        f'<select id="addcat">{options}</select>'
+        '<input id="addnew" type="text" placeholder="新分类名（例如：供应链安全）" autocomplete="off" hidden>'
+        '<button type="submit">添加</button>'
+        f'<p id="addmsg" class="sub">会打开 GitHub 新建 issue（标题 <code>{html.escape(FEED_ADD)} 地址 [分类]</code>），'
+        "提交后由 Action 试抓并写入配置，第二天抓取生效。选「新分类…」会新建一个分类。</p></form>"
         "<noscript><p>这个页面需要 JavaScript：订阅源列表从 sources.json 加载，搜索、排序和按钮都由脚本生成。"
         "没有 JavaScript 时可以直接查看 sources.json，或在 GitHub 新建标题为 "
-        "<code>feed+: 地址</code> / <code>feed-: 地址</code> / <code>group-: 合集/分组</code>、标签为 feed 的 issue。"
+        f"<code>{html.escape(FEED_ADD)} 地址</code> / <code>{html.escape(FEED_BLOCK)} 地址</code> / "
+        f"<code>{html.escape(GROUP_BLOCK)} 合集/分组</code>、标签为 feed 的 issue。"
         "</p></noscript>"
         '<h2>全部订阅源</h2><div class="tools">'
         '<input id="q" type="search" placeholder="搜索源名或地址" autocomplete="off">'
@@ -250,6 +233,6 @@ def _write_sources_html(docs: Path, cfg: dict) -> None:
     style = ("<style>.add input,.tools input{width:100%;box-sizing:border-box;margin:4px 0;padding:8px;font-size:16px}"
              ".add select,.tools select,.add button,#more{font-size:16px;padding:6px 10px;margin:4px 6px 4px 0}"
              "#more{width:100%}li.g{border-bottom:none;padding-top:14px}.act{margin-left:8px;font-size:13px}"
-             ".bad{color:#d70015}code{font-size:13px}</style>")
+             ".bad{color:#d70015}code{font-size:13px}[hidden]{display:none!important}</style>")
     page = html_page("keed · 订阅源", body).replace("</head>", style + "</head>", 1)
     (docs / "sources.html").write_text(page, encoding="utf-8")

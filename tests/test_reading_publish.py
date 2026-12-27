@@ -2,7 +2,7 @@
 “拉取 → rebase → 在最新内容上重新生成待读列表 → 提交 → 推送”的重试循环保证最后的待读列表完整。
 
 接缝仍是 handle_issue；git 远端用假的实现（文件快照 + 非快进拒绝），不依赖真实 git。
-另有一个用本地裸仓库验证真实 GitRepo 的测试（没有 git 时跳过）。
+另有一个用本地裸仓库验证真实 DataRepo（gh.GitRepo）的测试（没有 git 时跳过）。
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from crawler.reading import GitRepo, handle_issue
+from crawler.reading import DataRepo, handle_issue
 
 from conftest import FakeHTTP, bj, read_json
 from test_reading import FEED, FakeGitHub, crawl, issue
@@ -196,8 +196,8 @@ def test_git_repo_adapter_rebases_onto_newer_remote_and_regenerates(env, tmp_pat
 
     a, b = clone("run-41"), clone("run-42")
     # 两个运行检出同一版本；#42 先推送（它也改了 reading.json / reading.html），#41 之后才推送
-    handle_issue(b, cfg, 42, gh=gh, getter=http, page_getter=FakeHTTP(), now=bj(2026, 12, 28, 10, 6), repo=GitRepo(b))
-    handle_issue(a, cfg, 41, gh=gh, getter=http, page_getter=FakeHTTP(), now=bj(2026, 12, 28, 10, 7), repo=GitRepo(a))
+    handle_issue(b, cfg, 42, gh=gh, getter=http, page_getter=FakeHTTP(), now=bj(2026, 12, 28, 10, 6), repo=DataRepo(b))
+    handle_issue(a, cfg, 41, gh=gh, getter=http, page_getter=FakeHTTP(), now=bj(2026, 12, 28, 10, 7), repo=DataRepo(a))
 
     final = clone("final")
     reading = read_json(final / "docs" / "reading.json")
