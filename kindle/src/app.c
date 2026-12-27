@@ -348,37 +348,71 @@ static int keed_sync_images(App *a, int progress, const ItemList *list) {
     return fails;
 }
 
-/* keed: 精读同步：拉待读列表 → 依次下载本地还没有的全文（progress 时加载提示显示「同步 i/N」，
- * 每下载完一篇刷新一次）→ 补齐缓存全文里缺的图片（票 14，「同步图片 i/M」）→ 保存最新列表 →
- * 删掉列表里已经没有的全文缓存和图片目录。
- * 返回 0 成功（*fails = 下载失败的篇数，这些文章打开时再请求；*img_fails_out = 下载失败的图片张数）；
- * 拉取/解析列表失败返回 -1；数据版本不兼容返回 KEED_ERR_VERSION。失败时缓存原样不动。 */
-static int keed_sync(App *a, int progress, ItemList *out, int *fails, int *img_fails_out, char **err) {
-    *fails = 0;
-    if (img_fails_out) *img_fails_out = 0;
+/* keed: 票 16 一次精读同步的结果：待读、已读两个列表以及各自的来源 */
+typedef struct {
+    ItemList todo, done;
+    int todo_rc, done_rc;         /* 拉取结果：0 拿到最新；-1 失败；KEED_ERR_VERSION 数据版本不兼容 */
+    int todo_cached, done_cached; /* 拉取失败后改用了本地缓存的列表 */
+    int fails, img_fails;         /* 待读全文 / 图片下载失败数 */
+    int removed;                  /* 清理掉的缓存篇数 */
+    char *todo_err, *done_err;
+} KeedLoad;
+
+/* keed: 票 16 释放同步结果 */
+static void keed_load_free(KeedLoad *k) {
+    itemlist_free(&k->todo);
+    itemlist_free(&k->done);
+    free(k->todo_err);
+    free(k->done_err);
+    memset(k, 0, sizeof(*k));
+}
+
+/* keed: 票 16 拉一个列表（done=0 待读 reading.json，1 已读 done.json）并解析；成功时 resp 留给调用者保存原文 */
+static int keed_fetch_list(App *a, int done, ItemList *out, FetchResp *resp, char **err) {
     HttpRequest req;
-    FetchResp resp;
-    sources_build_keed_list_request(&req);
-    fprintf(stderr, "newsreader: 请求待读列表 %s\n", req.url);
-    if (http_get(a, &req, &resp, err) != 0) return -1;
-    int rc = sources_parse_keed_list(resp.body ? resp.body : "", resp.len, out, err);
+    if (done) sources_build_keed_done_request(&req);
+    else sources_build_keed_list_request(&req);
+    fprintf(stderr, "newsreader: 请求%s列表 %s\n", done ? "已读" : "待读", req.url);
+    memset(resp, 0, sizeof(*resp));
+    if (http_get(a, &req, resp, err) != 0) return -1;
+    const char *body = resp->body ? resp->body : "";
+    int rc = done ? sources_parse_keed_done(body, resp->len, out, err) : sources_parse_keed_list(body, resp->len, out, err);
+    if (rc != 0) fetch_resp_free(resp);
+    return rc;
+}
+
+/* keed: 读缓存里的待读（done=0）/ 已读（done=1）列表（拉取失败时退回用）；没有缓存或缓存不可用返回 -1 */
+static int keed_cached_list(App *a, int done, ItemList *out) {
+    size_t len = 0;
+    char *body = done ? keed_cache_load_done_list(a->home, &len) : keed_cache_load_list(a->home, &len);
+    if (!body) return -1;
+    char *err = NULL;
+    int rc = done ? sources_parse_keed_done(body, len, out, &err) : sources_parse_keed_list(body, len, out, &err);
+    free(err);
+    free(body);
     if (rc != 0) {
-        fetch_resp_free(&resp);
-        return rc;
+        itemlist_free(out);
+        itemlist_init(out);
     }
-    int need = 0, done = 0;
-    for (int i = 0; i < out->n; i++)
-        if (!keed_cache_has_article(a->home, out->v[i].id)) need++;
+    return rc == 0 ? 0 : -1;
+}
+
+/* keed: 下载待读列表里本地还没有的全文（progress 时加载提示显示「同步 i/N」，每下载完一篇刷新一次），
+ * 返回失败篇数（这些文章打开时再请求） */
+static int keed_download_missing(App *a, int progress, const ItemList *list, int *need_out) {
+    int need = 0, done = 0, fails = 0;
+    for (int i = 0; i < list->n; i++)
+        if (!keed_cache_has_article(a->home, list->v[i].id)) need++;
     if (progress && need > 0) {
         modal_loading_overlay(a, "同步 0/%d", need);
         app_render(a);
     }
-    for (int i = 0; i < out->n && done < need; i++) {
-        if (keed_cache_has_article(a->home, out->v[i].id)) continue;
+    for (int i = 0; i < list->n && done < need; i++) {
+        if (keed_cache_has_article(a->home, list->v[i].id)) continue;
         char *derr = NULL;
-        if (download_keed_article(a, &out->v[i], NULL, &derr) != 0) {
-            (*fails)++;
-            fprintf(stderr, "newsreader: 精读全文下载失败 %s：%s\n", out->v[i].id, derr ? derr : "");
+        if (download_keed_article(a, &list->v[i], NULL, &derr) != 0) {
+            fails++;
+            fprintf(stderr, "newsreader: 精读全文下载失败 %s：%s\n", list->v[i].id, derr ? derr : "");
         }
         free(derr);
         done++;
@@ -387,27 +421,47 @@ static int keed_sync(App *a, int progress, ItemList *out, int *fails, int *img_f
             app_render(a);
         }
     }
-    int img_fails = keed_sync_images(a, progress, out);
-    if (img_fails_out) *img_fails_out = img_fails;
-    if (keed_cache_save_list(a->home, resp.body ? resp.body : "", resp.len) != 0)
-        fprintf(stderr, "newsreader: 待读列表写入缓存失败\n");
-    int removed = keed_cache_prune(a->home, out);
-    fprintf(stderr, "newsreader: 精读同步完成：%d 篇，新下载 %d 篇（失败 %d），图片失败 %d 张，清理 %d 篇\n",
-            out->n, need - *fails, *fails, img_fails, removed);
-    fetch_resp_free(&resp);
-    return 0;
+    *need_out = need;
+    return fails;
 }
 
-/* keed: 读缓存里的待读列表（拉取失败时退回用）；没有缓存或缓存不可用返回 -1 */
-static int keed_cached_list(App *a, ItemList *out) {
-    size_t len = 0;
-    char *body = keed_cache_load_list(a->home, &len);
-    if (!body) return -1;
-    char *err = NULL;
-    int rc = sources_parse_keed_list(body, len, out, &err);
-    free(err);
-    free(body);
-    return rc == 0 ? 0 : -1;
+/* keed: 精读同步（票 10 起；票 16 加上已读列表）：
+ * 1. 拉待读列表 reading.json 和已读列表 done.json；
+ * 2. 待读拿到了：依次下载本地还没有的全文 → 补齐缺的图片（票 14，「同步图片 i/M」）→ 保存列表；
+ *    已读拿到了：只保存列表（已读全文在第一次打开时才下载，见 load_keed_article）；
+ * 3. 拉取失败的列表退回本地缓存（待读版本不兼容时不退回，由调用方提示升级）；
+ * 4. 只有两个列表都拿到最新、或者都从缓存读到时才清理缓存（保留「待读全部 ∪ 已读最新 KEED_DONE_CACHE_MAX 篇」），
+ *    某一个拉取失败、另一个是最新的时候不清理，避免刚从待读移到已读的文章被误删。
+ * progress 为 0 时（目录页自动刷新）不弹加载提示。调用者用 keed_load_free 释放 k。 */
+static void keed_load(App *a, int progress, KeedLoad *k) {
+    memset(k, 0, sizeof(*k));
+    itemlist_init(&k->todo);
+    itemlist_init(&k->done);
+    FetchResp tr, dr;
+    k->todo_rc = keed_fetch_list(a, 0, &k->todo, &tr, &k->todo_err);
+    k->done_rc = keed_fetch_list(a, 1, &k->done, &dr, &k->done_err);
+    int need = 0;
+    if (k->todo_rc == 0) {
+        k->fails = keed_download_missing(a, progress, &k->todo, &need);
+        k->img_fails = keed_sync_images(a, progress, &k->todo);
+        if (keed_cache_save_list(a->home, tr.body ? tr.body : "", tr.len) != 0)
+            fprintf(stderr, "newsreader: 待读列表写入缓存失败\n");
+        fetch_resp_free(&tr);
+    }
+    if (k->done_rc == 0) {
+        if (keed_cache_save_done_list(a->home, dr.body ? dr.body : "", dr.len) != 0)
+            fprintf(stderr, "newsreader: 已读列表写入缓存失败\n");
+        fetch_resp_free(&dr);
+    }
+    if (k->todo_rc != 0 && k->todo_rc != KEED_ERR_VERSION) k->todo_cached = keed_cached_list(a, 0, &k->todo) == 0;
+    if (k->done_rc != 0) k->done_cached = keed_cached_list(a, 1, &k->done) == 0;
+    int prune = (k->todo_rc == 0 && k->done_rc == 0) || (k->todo_cached && k->done_cached);
+    if (prune) k->removed = keed_cache_prune_lists(a->home, &k->todo, &k->done);
+    fprintf(stderr,
+            "newsreader: 精读同步：待读 %d 篇（%s，新下载 %d 篇，失败 %d），已读 %d 篇（%s），图片失败 %d 张，%s清理 %d 篇\n",
+            k->todo.n, k->todo_rc == 0 ? "最新" : (k->todo_cached ? "缓存" : "不可用"), need - k->fails, k->fails,
+            k->done.n, k->done_rc == 0 ? "最新" : (k->done_cached ? "缓存" : "不可用"), k->img_fails,
+            prune ? "" : "跳过清理，", k->removed);
 }
 
 /* 加载一篇文章正文；成功返回 0，失败返回 -1 并填 *err（调用者 free） */
@@ -753,6 +807,13 @@ static void reset_list_cache(App *a) {
     a->list_pages = 0;
     a->list_updated[0] = '\0';
     a->list_fetched_at = 0;
+    /* keed: 票 16 另一个标签的列表和已读状态一起清掉（keed_done_count 留着给书架卡片） */
+    itemlist_free(&a->keed_other);
+    itemlist_init(&a->keed_other);
+    a->keed_tab = 0;
+    a->keed_done_state = 0;
+    free(a->keed_done_msg);
+    a->keed_done_msg = NULL;
 }
 
 static void reset_reader(App *a) {
@@ -1032,12 +1093,12 @@ static void offline_to_items(App *a) {
 /* 动作                                                                  */
 /* ------------------------------------------------------------------ */
 
-static void open_keed(App *a, int from); /* keed */
+static void open_keed(App *a, int from, int tab); /* keed */
 
 static void open_feed(App *a, const Feed *feed, int from) {
     if (!feed) return;
-    if (feed->mode == FEED_KEED) { /* keed: 精读走自己的同步流程 */
-        open_keed(a, from);
+    if (feed->mode == FEED_KEED) { /* keed: 精读走自己的同步流程（从这里进入都停在「待读」标签） */
+        open_keed(a, from, 0);
         return;
     }
     /* 每次进入热榜/板块都先清掉旧列表与旧阅读状态，重新请求第一页最新资源 */
@@ -1092,52 +1153,70 @@ static void open_feed(App *a, const Feed *feed, int from) {
     app_render(a);
 }
 
-/* keed: 进入精读：同步缓存后显示列表；拉取失败改用缓存里的列表；版本不兼容只提示升级 */
-static void open_keed(App *a, int from) {
+/* keed: 票 16 按同步结果记下已读列表的状态（篇数、来源、提示文字）；在把 k->done 交给列表之前调用 */
+static void keed_apply_done(App *a, const KeedLoad *k) {
+    free(a->keed_done_msg);
+    a->keed_done_msg = NULL;
+    if (k->done_rc == 0) {
+        a->keed_done_state = 0;
+        a->keed_done_count = k->done.n;
+    } else if (k->done_cached) {
+        a->keed_done_state = 1;
+        a->keed_done_count = k->done.n;
+        a->keed_done_msg = xstrdup(k->done_rc == KEED_ERR_VERSION ? KEED_MSG_VERSION "，显示上次同步的已读列表"
+                                                                  : "未能更新，显示上次同步的已读列表");
+    } else {
+        a->keed_done_state = 2;
+        a->keed_done_count = -1;
+        if (k->done_rc == KEED_ERR_VERSION) {
+            a->keed_done_msg = xstrdup(KEED_MSG_VERSION);
+        } else {
+            Buf b;
+            buf_init(&b);
+            buf_printf(&b, "已读列表加载失败：%s", k->done_err && *k->done_err ? k->done_err : "请检查网络后重试");
+            a->keed_done_msg = buf_detach(&b);
+        }
+    }
+}
+
+/* keed: 进入精读（票 16 起 tab 指定停在哪个标签：从书架进入是 0 待读，点更新时间刷新时是当前标签）：
+ * 同步缓存后显示列表；待读拉取失败改用缓存里的列表；待读版本不兼容只提示升级；
+ * 已读列表拉取失败或版本不兼容只影响已读标签（显示缓存或提示），待读照常 */
+static void open_keed(App *a, int from, int tab) {
     const Feed *feed = sources_keed_feed();
     reset_list_cache(a);
     reset_reader(a);
     modal_loading_overlay(a, "%s", feed->title);
     app_render(a);
-    ItemList out;
-    itemlist_init(&out);
-    int fails = 0, img_fails = 0, from_cache = 0;
-    char *err = NULL;
-    int rc = keed_sync(a, 1, &out, &fails, &img_fails, &err);
-    if (rc == KEED_ERR_VERSION) {
-        itemlist_free(&out);
-        free(err);
+    KeedLoad k;
+    keed_load(a, 1, &k);
+    if (k.todo_rc == KEED_ERR_VERSION) {
+        keed_load_free(&k);
         modal_close(a);
         fprintf(stderr, "newsreader: 待读列表数据版本不兼容，保留本地缓存\n");
         modal_message(a, "%s", KEED_MSG_VERSION);
         app_render(a);
         return;
     }
-    if (rc != 0) {
-        fprintf(stderr, "newsreader: 待读列表拉取失败（%s），改用缓存\n", err && *err ? err : "未知错误");
-        itemlist_free(&out);
-        itemlist_init(&out);
-        if (keed_cached_list(a, &out) != 0) {
-            itemlist_free(&out);
-            modal_close(a);
-            modal_message(a, "加载失败：%s", err && *err ? err : "请检查网络后重试");
-            free(err);
-            app_render(a);
-            return;
-        }
-        from_cache = 1;
-    }
-    free(err);
-    a->keed_count = out.n;
-    if (out.n == 0) {
-        itemlist_free(&out);
+    if (k.todo_rc != 0 && !k.todo_cached) {
+        fprintf(stderr, "newsreader: 待读列表拉取失败（%s），也没有缓存\n", k.todo_err && *k.todo_err ? k.todo_err : "未知错误");
         modal_close(a);
-        toast_set(a, "待读列表是空的");
+        modal_message(a, "加载失败：%s", k.todo_err && *k.todo_err ? k.todo_err : "请检查网络后重试");
+        keed_load_free(&k);
         app_render(a);
         return;
     }
+    if (k.todo_cached) fprintf(stderr, "newsreader: 待读列表拉取失败（%s），改用缓存\n", k.todo_err ? k.todo_err : "");
+    a->keed_count = k.todo.n;
+    keed_apply_done(a, &k);
+    /* keed: 票 16 列表交给 App：items 是当前标签的，keed_other 是另一个标签的（待读为空也进入列表，显示空列表提示） */
+    a->keed_tab = tab == 1 ? 1 : 0;
     itemlist_free(&a->items);
-    a->items = out;
+    itemlist_free(&a->keed_other);
+    a->items = a->keed_tab == 0 ? k.todo : k.done;
+    a->keed_other = a->keed_tab == 0 ? k.done : k.todo;
+    itemlist_init(&k.todo);
+    itemlist_init(&k.done);
     a->feed = feed;
     a->list_offline = 0;
     a->list_from = from;
@@ -1146,12 +1225,15 @@ static void open_keed(App *a, int from) {
     memset(&a->cursor, 0, sizeof(a->cursor));
     a->has_more = 0;
     a->list_page = 0;
-    /* 用缓存时右上角不显示「更新时间」，只显示篇数；点右上角仍可重新同步 */
-    if (!from_cache) format_local_now(a->list_updated, sizeof(a->list_updated));
+    /* 当前标签的列表是缓存时右上角不显示「更新时间」，只显示篇数；点右上角仍可重新同步 */
+    int fresh = a->keed_tab == 0 ? k.todo_rc == 0 : k.done_rc == 0;
+    if (fresh) format_local_now(a->list_updated, sizeof(a->list_updated));
     a->list_fetched_at = app_now(a);
-    if (from_cache) toast_set(a, "未能更新，显示上次同步的待读列表");
-    else if (fails > 0) toast_set(a, "%d 篇全文下载失败，打开时重试", fails);
-    else if (img_fails > 0) toast_set(a, "%d 张图片下载失败，下次同步重试", img_fails); /* keed: 票 14 */
+    if (a->keed_tab == 0 && k.todo_cached) toast_set(a, "未能更新，显示上次同步的待读列表");
+    else if (a->keed_tab == 1 && a->keed_done_state == 1) toast_set(a, "%s", a->keed_done_msg);
+    else if (k.fails > 0) toast_set(a, "%d 篇全文下载失败，打开时重试", k.fails);
+    else if (k.img_fails > 0) toast_set(a, "%d 张图片下载失败，下次同步重试", k.img_fails); /* keed: 票 14 */
+    keed_load_free(&k);
     a->screen = SCREEN_LIST;
     modal_close(a);
     app_render(a);
@@ -1401,7 +1483,9 @@ static void app_dispatch(App *a, int action, int arg) {
             load_more(a);
             return;
         case ACT_LIST_REFRESH:
-            if (!a->list_offline && a->feed) open_feed(a, a->feed, a->list_from);
+            /* keed: 票 16 精读刷新后仍停在当前标签 */
+            if (!a->list_offline && a->feed && a->feed->mode == FEED_KEED) open_keed(a, a->list_from, a->keed_tab);
+            else if (!a->list_offline && a->feed) open_feed(a, a->feed, a->list_from);
             return;
         case ACT_BACK:
             go_back(a);
@@ -1578,6 +1662,19 @@ static void app_dispatch(App *a, int action, int arg) {
         case ACT_OPEN_KEED: /* keed */
             open_feed(a, sources_keed_feed(), 0);
             return;
+        case ACT_KEED_TAB: { /* keed: 票 16 切换「待读 / 已读」：两个列表都已在内存里，不联网 */
+            int t = arg == 1 ? 1 : 0;
+            if (a->screen == SCREEN_LIST && a->feed && a->feed->mode == FEED_KEED && t != a->keed_tab) {
+                ItemList tmp = a->items;
+                a->items = a->keed_other;
+                a->keed_other = tmp;
+                a->keed_tab = t;
+                a->list_page = 0;
+                if (t == 1 && a->keed_done_state == 1 && a->keed_done_msg) toast_set(a, "%s", a->keed_done_msg);
+            }
+            app_render(a);
+            return;
+        }
         case ACT_QUIT:
             a->quit = 1;
             return;
@@ -1638,9 +1735,37 @@ static int line_px(const Ui *ui, float u, int min_px) {
 #define HOME_CARD_N 5
 
 /* keed: 精读卡片副标题 */
+/* keed: 票 16 篇数文字：未知（-1）显示 - */
+static void keed_count_text(int n, char *buf, size_t cap) {
+    if (n < 0) snprintf(buf, cap, "-");
+    else snprintf(buf, cap, "%d", n);
+}
+
+/* keed: 票 16 起副标题是「待读 N · 已读 M」（篇数来自同步结果或启动时读的缓存，不联网） */
 void app_keed_card_sub(const App *a, char *buf, size_t cap) {
-    if (a->keed_count < 0) snprintf(buf, cap, "安全资讯精读 · 点按同步待读列表");
-    else snprintf(buf, cap, "待读 %d 篇 · 安全资讯精读", a->keed_count);
+    if (a->keed_count < 0 && a->keed_done_count < 0) {
+        snprintf(buf, cap, "安全资讯精读 · 点按同步待读列表");
+        return;
+    }
+    char t[16], d[16];
+    keed_count_text(a->keed_count, t, sizeof(t));
+    keed_count_text(a->keed_done_count, d, sizeof(d));
+    snprintf(buf, cap, "待读 %s · 已读 %s", t, d);
+}
+
+/* keed: 票 16 标签文字 */
+void app_keed_tab_label(const App *a, int tab, char *buf, size_t cap) {
+    char n[16];
+    keed_count_text(tab == 1 ? a->keed_done_count : a->keed_count, n, sizeof(n));
+    snprintf(buf, cap, "%s %s", tab == 1 ? "已读" : "待读", n);
+}
+
+/* keed: 票 16 空列表提示 */
+const char *app_keed_list_hint(const App *a) {
+    if (!a || a->list_offline || !a->feed || a->feed->mode != FEED_KEED || a->items.n > 0) return NULL;
+    if (a->keed_tab == 0) return "待读列表是空的";
+    if (a->keed_done_state == 2 && a->keed_done_msg) return a->keed_done_msg;
+    return "还没有读完的文章";
 }
 
 /* 书架卡片：白底 + 灰色圆角边框（不再用灰色背景块）；左侧来源徽标为黑边黑字方框 */
@@ -1817,6 +1942,11 @@ static char *list_meta(const Item *it, const OfflineEntry *oe) {
         buf_printf(&b, "%s 热度", hb);
         parts++;
     }
+    if (it->kind && strcmp(it->kind, "keed") == 0 && it->label && *it->label) { /* keed: 票 16 已读条目的关闭时间 */
+        if (parts) buf_puts(&b, " · ");
+        buf_printf(&b, "读完 %s", it->label);
+        parts++;
+    }
     if (it->kind) {
         if (strcmp(it->kind, "tt_micro") == 0) {
             if (parts) buf_puts(&b, " · ");
@@ -1873,12 +2003,36 @@ static void draw_loadmore_row(App *a, int loaded, int y, int row_h) {
     add_hit(a, 16, y, 568, row_h, ACT_LIST_LOADMORE, 0);
 }
 
+/* keed: 票 16 精读列表顶部「待读 / 已读」标签（样式同板块页的「腾讯新闻 / 今日头条」切换按钮：
+ * 选中 = 黑粗边 + 粗体字，未选中 = 灰细边 + 常规字），在顶栏（0–63）和列表（KEED_LIST_TOP 起）之间 */
+#define KEED_TABS_Y 72
+#define KEED_TABS_H 44
+#define KEED_TABS_W 246
+#define KEED_LIST_TOP 124
+
+static void draw_keed_tabs(App *a) {
+    Canvas *c = &a->canvas;
+    Ui *ui = &a->ui;
+    int tx[2] = {PAGE_M, 600 - PAGE_M - KEED_TABS_W};
+    for (int i = 0; i < 2; i++) {
+        int active = i == a->keed_tab;
+        char label[32];
+        app_keed_tab_label(a, i, label, sizeof(label));
+        canvas_round_frame(c, ui_u(ui, (float)tx[i]), ui_u(ui, (float)KEED_TABS_Y), ui_u(ui, (float)KEED_TABS_W),
+                           ui_u(ui, (float)KEED_TABS_H), ui_u(ui, (float)(KEED_TABS_H / 2)),
+                           active ? line_px(ui, 2.0f, 2) : line_px(ui, 1.0f, 1), active ? G_INK : G_LINE);
+        ui_text_center(ui, tx[i] + KEED_TABS_W / 2, KEED_TABS_Y + 30, label, -1, 22, active ? 1 : 0, G_INK);
+        add_hit(a, tx[i], KEED_TABS_Y, KEED_TABS_W, KEED_TABS_H, ACT_KEED_TAB, i);
+    }
+}
+
 static void draw_list(App *a) {
     Ui *ui = &a->ui;
     int hu = app_hu(a);
     int has_more_row = (!a->list_offline && a->has_more) ? 1 : 0;
     int total = a->items.n + has_more_row;
-    int top = 66, bottom_top = hu - 64;
+    int is_keed = !a->list_offline && a->feed && a->feed->mode == FEED_KEED; /* keed: 票 16 */
+    int top = is_keed ? KEED_LIST_TOP : 66, bottom_top = hu - 64;
     int rows = LIST_ROWS;
     int row_h = (bottom_top - top - 4) / rows;
     if (row_h < 40) row_h = 40;
@@ -1898,6 +2052,11 @@ static void draw_list(App *a) {
     ui_text_right(ui, 556, 42, cnt, 204, a->list_updated[0] && !a->list_offline ? 14 : 18, 0,
                   G_MUTED);
     if (!a->list_offline && a->feed) add_hit(a, 348, 0, 220, 62, ACT_LIST_REFRESH, 0);
+    if (is_keed) { /* keed: 票 16 标签行与空列表提示 */
+        draw_keed_tabs(a);
+        const char *hint = app_keed_list_hint(a);
+        if (hint) ui_text_center(ui, 300, top + 120, hint, -1, 22, 0, G_SUB);
+    }
 
     int start = a->list_page * rows;
     int y = top + 2;
@@ -2362,6 +2521,8 @@ void app_init(App *a, int w, int h, Font *font, const char *home, FetchFn fetch,
     a->reader_index = -1;
     a->panel_hit_start = -1;
     a->keed_count = -1; /* keed */
+    a->keed_done_count = -1; /* keed: 票 16 */
+    itemlist_init(&a->keed_other);
     itemlist_init(&a->items);
     doc_init(&a->rdoc);
     offline_list_init(&a->offline);
@@ -2384,6 +2545,8 @@ void app_free(App *a) {
     if (a->font_owned) font_free(a->font_owned);
     font_catalog_free(&a->font_catalog);
     itemlist_free(&a->items);
+    itemlist_free(&a->keed_other); /* keed: 票 16 */
+    free(a->keed_done_msg);
     doc_free(&a->rdoc);
     free_rpages(a);
     offline_list_free(&a->offline);
@@ -2400,6 +2563,7 @@ void app_start(App *a) {
     app_reload_offline(a);
     /* keed: 书架精读卡片的篇数直接取本地缓存的待读列表（没有缓存仍是 -1：提示点按同步） */
     a->keed_count = keed_cache_count(a->home);
+    a->keed_done_count = keed_cache_done_count(a->home); /* keed: 票 16 已读篇数同样只读缓存 */
     a->screen = SCREEN_HOME;
     a->modal = 0;
     free(a->modal_text);
@@ -2433,6 +2597,38 @@ void app_on_resume(App *a) {
 
 void app_set_now(App *a, long long epoch) { a->now_override = epoch; }
 
+/* keed: 票 16 精读目录页自动刷新：静默走同一套同步（下载新全文、保存列表、清理），不弹加载提示。
+ * 拿到最新的列表才替换（另一个失败的保留内存里的旧内容）；两个都失败时什么都不改。停在当前标签和当前页。 */
+static void keed_tick(App *a) {
+    KeedLoad k;
+    keed_load(a, 0, &k);
+    int todo_ok = k.todo_rc == 0, done_ok = k.done_rc == 0;
+    if (!todo_ok && !done_ok) {
+        fprintf(stderr, "newsreader: 精读自动刷新失败，保留当前列表\n");
+        keed_load_free(&k);
+        return;
+    }
+    ItemList *todo_dst = a->keed_tab == 0 ? &a->items : &a->keed_other;
+    ItemList *done_dst = a->keed_tab == 1 ? &a->items : &a->keed_other;
+    if (todo_ok) {
+        itemlist_free(todo_dst);
+        *todo_dst = k.todo;
+        itemlist_init(&k.todo);
+        a->keed_count = todo_dst->n;
+    }
+    if (done_ok) {
+        keed_apply_done(a, &k);
+        itemlist_free(done_dst);
+        *done_dst = k.done;
+        itemlist_init(&k.done);
+    }
+    if (a->keed_tab == 0 ? todo_ok : done_ok) format_local_now(a->list_updated, sizeof(a->list_updated));
+    fprintf(stderr, "newsreader: 精读自动刷新：待读 %d 篇%s，已读 %d 篇%s，当前标签 %s\n", a->keed_count,
+            todo_ok ? "" : "（未更新）", a->keed_done_count, done_ok ? "" : "（未更新）", a->keed_tab ? "已读" : "待读");
+    keed_load_free(&k);
+    app_render(a);
+}
+
 /* 停留在目录页超过 10 分钟：静默重新请求当前列表第一页。
  * 失败不打断阅读（保留旧列表）；成功后替换列表并刷新右上角时间。 */
 void app_tick(App *a) {
@@ -2444,6 +2640,10 @@ void app_tick(App *a) {
     }
     if (now - a->list_fetched_at < LIST_AUTO_REFRESH_SEC) return;
     a->list_fetched_at = now; /* 先记账：失败后 10 分钟内不再重试 */
+    if (a->feed->mode == FEED_KEED) { /* keed: 票 16 精读两个列表一起刷新，停在当前标签 */
+        keed_tick(a);
+        return;
+    }
     Cursor c;
     memset(&c, 0, sizeof(c));
     ItemList out;
@@ -2451,14 +2651,7 @@ void app_tick(App *a) {
     Cursor next = c;
     int has_more = 0;
     char *err = NULL;
-    int frc;
-    if (a->feed->mode == FEED_KEED) {
-        /* keed: 精读静默走同一套同步（下载新全文、清理、保存列表），不弹加载提示 */
-        int fails = 0;
-        frc = keed_sync(a, 0, &out, &fails, NULL, &err);
-    } else {
-        frc = fetch_next(a, a->feed, c, NULL, &out, &next, &has_more, &err);
-    }
+    int frc = fetch_next(a, a->feed, c, NULL, &out, &next, &has_more, &err);
     if (frc != 0) {
         itemlist_free(&out);
         free(err);
@@ -2470,7 +2663,6 @@ void app_tick(App *a) {
         return;
     }
     int keep_page = a->list_page;
-    if (a->feed->mode == FEED_KEED) a->keed_count = out.n; /* keed */
     itemlist_free(&a->items);
     a->items = out;
     a->cursor = next;

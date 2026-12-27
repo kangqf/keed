@@ -14,45 +14,64 @@
 /* <home>/keed，与离线文章目录 <home>/offline 分开 */
 static char *cache_dir(const char *home) { return path_join(home ? home : ".", "keed"); }
 
-static char *list_path(const char *home) {
+/* keed: 票 16 起待读 reading.json 和已读 done.json 共用下面三个函数（name 是文件名） */
+static char *named_list_path(const char *home, const char *name) {
     char *dir = cache_dir(home);
-    char *p = path_join(dir, "reading.json");
+    char *p = path_join(dir, name);
     free(dir);
     return p;
 }
 
-int keed_cache_save_list(const char *home, const char *body, size_t len) {
+static int save_named_list(const char *home, const char *name, const char *body, size_t len) {
     char *dir = cache_dir(home);
     int rc = mkdir_p(dir);
     free(dir);
     if (rc != 0) return -1;
-    char *p = list_path(home);
+    char *p = named_list_path(home, name);
     rc = write_file_atomic(p, body ? body : "", body ? len : 0);
     free(p);
     return rc;
 }
 
-char *keed_cache_load_list(const char *home, size_t *len) {
-    char *p = list_path(home);
+static char *load_named_list(const char *home, const char *name, size_t *len) {
+    char *p = named_list_path(home, name);
     char *s = read_file(p, len);
     free(p);
     return s;
 }
 
-int keed_cache_count(const char *home) {
+static int count_named_list(const char *home, const char *name,
+                            int (*parse)(const char *, size_t, ItemList *, char **)) {
     size_t len = 0;
-    char *body = keed_cache_load_list(home, &len);
+    char *body = load_named_list(home, name, &len);
     if (!body) return -1;
     ItemList l;
     itemlist_init(&l);
     char *err = NULL;
-    int rc = sources_parse_keed_list(body, len, &l, &err);
+    int rc = parse(body, len, &l, &err);
     int n = rc == 0 ? l.n : -1;
     itemlist_free(&l);
     free(err);
     free(body);
     return n;
 }
+
+int keed_cache_save_list(const char *home, const char *body, size_t len) {
+    return save_named_list(home, "reading.json", body, len);
+}
+
+char *keed_cache_load_list(const char *home, size_t *len) { return load_named_list(home, "reading.json", len); }
+
+int keed_cache_count(const char *home) { return count_named_list(home, "reading.json", sources_parse_keed_list); }
+
+/* keed: 票 16 已读列表缓存 */
+int keed_cache_save_done_list(const char *home, const char *body, size_t len) {
+    return save_named_list(home, "done.json", body, len);
+}
+
+char *keed_cache_load_done_list(const char *home, size_t *len) { return load_named_list(home, "done.json", len); }
+
+int keed_cache_done_count(const char *home) { return count_named_list(home, "done.json", sources_parse_keed_done); }
 
 /* <home>/keed/a */
 static char *article_dir(const char *home) {
@@ -188,6 +207,22 @@ int keed_cache_prune(const char *home, const ItemList *keep) {
     }
     free(dirs);
     free(dir);
+    return removed;
+}
+
+/* keed: 票 16 保留集合 = 待读全部 ∪ 已读前 KEED_DONE_CACHE_MAX 篇（只借用 id 指针，不复制字符串） */
+int keed_cache_prune_lists(const char *home, const ItemList *todo, const ItemList *done) {
+    ItemList keep;
+    itemlist_init(&keep);
+    int nt = todo ? todo->n : 0;
+    int nd = done ? (done->n < KEED_DONE_CACHE_MAX ? done->n : KEED_DONE_CACHE_MAX) : 0;
+    keep.v = (Item *)calloc((size_t)(nt + nd) + 1, sizeof(Item));
+    if (!keep.v) return 0;
+    keep.cap = nt + nd + 1;
+    for (int i = 0; i < nt; i++) keep.v[keep.n++].id = todo->v[i].id;
+    for (int i = 0; i < nd; i++) keep.v[keep.n++].id = done->v[i].id;
+    int removed = keed_cache_prune(home, &keep);
+    free(keep.v); /* 条目里的 id 归 todo / done 所有 */
     return removed;
 }
 

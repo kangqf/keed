@@ -946,6 +946,29 @@ static void test_keed_cache_articles(void) {
     for (int i = 0; i < 3; i++) free(bodies[i]);
 }
 
+/* keed: 票 16 已读列表缓存 <home>/keed/done.json：和待读列表分开存，篇数给书架卡片用 */
+static void test_keed_cache_done(void) {
+    char tmpl[] = "/tmp/nr-keedcache-XXXXXX";
+    char *home = keed_tmp_home(tmpl);
+    if (!home) return;
+    size_t len = 9;
+    CHECK(keed_cache_load_done_list(home, &len) == NULL && keed_cache_done_count(home) == -1,
+          "没有缓存时读取已读列表返回 NULL、篇数 -1");
+    char *todo = read_fixture("keed/reading.json");
+    char *done = read_fixture("keed/done.json");
+    CHECK(keed_cache_save_list(home, todo, strlen(todo)) == 0 && keed_cache_save_done_list(home, done, strlen(done)) == 0,
+          "保存待读列表和已读列表");
+    char *got = keed_cache_load_done_list(home, &len);
+    CHECK(got && len == strlen(done) && memcmp(got, done, len) == 0, "读回的已读列表与保存的逐字节一致");
+    free(got);
+    CHECK(keed_cache_done_count(home) == 2 && keed_cache_count(home) == 4, "已读 2 篇、待读 4 篇各自独立");
+    const char *v2 = "{\"v\":2,\"items\":[]}";
+    keed_cache_save_done_list(home, v2, strlen(v2));
+    CHECK(keed_cache_done_count(home) == -1 && keed_cache_count(home) == 4, "缓存的已读列表版本不兼容：已读篇数 -1，待读不受影响");
+    free(todo);
+    free(done);
+}
+
 /* keed: 数据版本不是 1：列表与全文都返回 KEED_ERR_VERSION，并提示升级（不当成普通格式错误） */
 static void test_keed_version(void) {
     const char *v2list = "{\"v\":2,\"updated\":\"2027-01-01 08:00\",\"items\":[{\"id\":\"abc123\",\"title\":\"t\"}]}";
@@ -977,6 +1000,53 @@ static void test_keed_version(void) {
     CHECK(rc == KEED_ERR_VERSION && doc.nparas == 0, "全文 v=2 返回版本不兼容、doc 为空");
     CHECK(err && strcmp(err, "数据版本不兼容，请升级") == 0, "全文 v=2 提示「数据版本不兼容，请升级」");
     doc_free(&doc);
+    free(err);
+}
+
+/* keed: 票 16 已读列表 done.json：请求带防缓存参数；条目 kind="keed"，关闭时间放在 label；
+ * 根节点校验与待读列表共用（v 不对返回 KEED_ERR_VERSION） */
+static void test_keed_done_list(void) {
+    unsetenv("NEWSREADER_KEED_SITE");
+    HttpRequest req;
+    sources_build_keed_done_request(&req);
+    CHECK(strcmp(req.method, "GET") == 0 &&
+              strncmp(req.url, "https://kangqingfei.cn/keed/done.json?_t=", 41) == 0 &&
+              has_hdr(&req, "Cache-Control: no-cache"),
+          "已读列表 GET 站点根/done.json，带 _t 防缓存参数并声明 no-cache");
+
+    char *body = read_fixture("keed/done.json");
+    ItemList list;
+    itemlist_init(&list);
+    char *err = NULL;
+    int rc = sources_parse_keed_done(body, strlen(body), &list, &err);
+    CHECK(rc == 0 && err == NULL && list.n == 2, "已读列表样本解析成功，2 篇");
+    if (list.n == 2) {
+        CHECK(strcmp(list.v[0].id, "19ca3c4adbcf") == 0 && strcmp(list.v[1].id, "14873bd9ffec") == 0,
+              "已读列表保持样本顺序（按关闭时间从新到旧）");
+        CHECK(list.v[1].kind && strcmp(list.v[1].kind, "keed") == 0 &&
+                  strcmp(list.v[1].title, "某家用路由器固件调试后门分析") == 0 &&
+                  strcmp(list.v[1].source, "某安全公众号") == 0 && strcmp(list.v[1].time_text, "12-27 09:20") == 0,
+              "已读条目 kind=keed，带标题、来源、时间");
+        CHECK(list.v[0].label && strcmp(list.v[0].label, "12-28 10:45") == 0, "已读条目的关闭时间放在 label");
+    }
+    itemlist_free(&list);
+    free(body);
+
+    const char *v2 = "{\"v\":2,\"items\":[{\"id\":\"abc123\",\"closed\":\"12-28 10:00\"}]}";
+    itemlist_init(&list);
+    err = NULL;
+    rc = sources_parse_keed_done(v2, strlen(v2), &list, &err);
+    CHECK(rc == KEED_ERR_VERSION && list.n == 0 && err && strcmp(err, "数据版本不兼容，请升级") == 0,
+          "已读列表 v=2 返回版本不兼容并提示升级");
+    itemlist_free(&list);
+    free(err);
+
+    const char *bad = "{\"v\":1,\"items\":{}}";
+    itemlist_init(&list);
+    err = NULL;
+    rc = sources_parse_keed_done(bad, strlen(bad), &list, &err);
+    CHECK(rc == -1 && list.n == 0 && err && strcmp(err, "已读列表格式不正确") == 0, "items 不是数组：已读列表格式不正确");
+    itemlist_free(&list);
     free(err);
 }
 
@@ -1203,6 +1273,82 @@ static int count_entries(const char *dir) {
     return n;
 }
 
+/* keed: 票 16 缓存保留规则：保留「待读全部 ∪ 已读按关闭时间最新的 KEED_DONE_CACHE_MAX(50) 篇」，
+ * 其余的全文和图片目录都删掉 */
+static void keed_push_id(ItemList *l, const char *id) {
+    Item it;
+    memset(&it, 0, sizeof(it));
+    it.kind = xstrdup("keed");
+    it.id = xstrdup(id);
+    itemlist_push(l, it);
+}
+
+static void keed_cache_fake_article(const char *home, const char *id, int with_image) {
+    keed_cache_save_article(home, id, "{\"v\":1,\"paras\":[\"p\"]}", 22);
+    if (with_image) {
+        char *ip = keed_cache_image_path(home, id, 1);
+        char *slash = ip ? strrchr(ip, '/') : NULL;
+        if (slash) {
+            *slash = '\0';
+            mkdir_p(ip);
+            *slash = '/';
+            write_file(ip, "png", 3);
+        }
+        free(ip);
+    }
+}
+
+static void test_keed_cache_retention(void) {
+    CHECK(KEED_DONE_CACHE_MAX == 50, "已读缓存上限常量 KEED_DONE_CACHE_MAX = 50");
+    char tmpl[] = "/tmp/nr-keedcache-XXXXXX";
+    char *home = keed_tmp_home(tmpl);
+    if (!home) return;
+    ItemList todo, done;
+    itemlist_init(&todo);
+    itemlist_init(&done);
+    keed_push_id(&todo, "aaaaaaaaaaaa");
+    keed_push_id(&todo, "bbbbbbbbbbbb");
+    /* 已读 52 篇：第 1 篇 mmmmmmmmmmmm 是刚从待读移过来的（本地有它当待读时缓存的全文和图），
+     * 其后 d01…d51；第 51、52 篇超出上限 */
+    keed_push_id(&done, "mmmmmmmmmmmm");
+    for (int i = 1; i <= 51; i++) {
+        char id[16];
+        snprintf(id, sizeof(id), "d%011d", i);
+        keed_push_id(&done, id);
+    }
+    keed_cache_fake_article(home, "aaaaaaaaaaaa", 1);
+    keed_cache_fake_article(home, "mmmmmmmmmmmm", 1);
+    keed_cache_fake_article(home, "d00000000001", 0);
+    keed_cache_fake_article(home, "d00000000049", 1); /* 已读第 50 篇：在上限内 */
+    keed_cache_fake_article(home, "d00000000050", 1); /* 已读第 51 篇 */
+    keed_cache_fake_article(home, "d00000000051", 0); /* 已读第 52 篇 */
+    keed_cache_fake_article(home, "xxxxxxxxxxxx", 1); /* 不在任何列表里 */
+    char *todo_body = read_fixture("keed/reading.json");
+    keed_cache_save_list(home, todo_body, strlen(todo_body));
+    free(todo_body);
+
+    int removed = keed_cache_prune_lists(home, &todo, &done);
+    CHECK(removed == 3, "清理删掉 3 篇：已读第 51、52 篇和不在任何列表里的 1 篇");
+    CHECK(keed_cache_has_article(home, "aaaaaaaaaaaa") && keed_cache_has_image(home, "aaaaaaaaaaaa", 1),
+          "待读的全文和图片保留");
+    CHECK(keed_cache_has_article(home, "mmmmmmmmmmmm") && keed_cache_has_image(home, "mmmmmmmmmmmm", 1),
+          "从待读移到已读的文章：全文和图片都还在");
+    CHECK(keed_cache_has_article(home, "d00000000001") && keed_cache_has_article(home, "d00000000049") &&
+              keed_cache_has_image(home, "d00000000049", 1),
+          "已读最新 50 篇以内的全文和图片保留（含第 50 篇）");
+    char d50[600], dx[600];
+    snprintf(d50, sizeof(d50), "%s/keed/a/d00000000050", home);
+    snprintf(dx, sizeof(dx), "%s/keed/a/xxxxxxxxxxxx", home);
+    CHECK(!keed_cache_has_article(home, "d00000000050") && !keed_cache_has_article(home, "d00000000051") &&
+              count_entries(d50) == -1,
+          "已读第 51 篇以后：全文和图片目录都删除");
+    CHECK(!keed_cache_has_article(home, "xxxxxxxxxxxx") && count_entries(dx) == -1,
+          "不在任何列表里的：全文和图片目录都删除");
+    CHECK(keed_cache_count(home) == 4, "清理不动列表缓存本身");
+    itemlist_free(&todo);
+    itemlist_free(&done);
+}
+
 static void test_keed_cache_images(void) {
     char tmpl[] = "/tmp/nr-keedcache-XXXXXX";
     char *home = keed_tmp_home(tmpl);
@@ -1339,8 +1485,10 @@ int main(void) {
     test_keed_list();
     test_keed_article();
     test_keed_version();
+    test_keed_done_list(); /* keed: 票 16 */
     test_keed_cache_list();
     test_keed_cache_articles();
+    test_keed_cache_done(); /* keed: 票 16 */
     test_keed_image_placeholder(); /* keed: 票 14 */
     test_keed_image_fit();
     test_keed_image_decode();
@@ -1348,6 +1496,7 @@ int main(void) {
     test_keed_image_blit();
     test_keed_image_request();
     test_keed_cache_images();
+    test_keed_cache_retention(); /* keed: 票 16 */
     test_wake_detection();
     test_canvas_round_frame();
     printf("\n%d passed, %d failed\n", passed, failed);
