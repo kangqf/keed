@@ -1,0 +1,4 @@
+# 屏蔽的 OPML 分组：由 group- issue 命令维护（.github/workflows/feed.yml、crawler/feedcmd.py），也可以手工编辑。
+# 每行一条 `<合集名>/<分组名>`（合集名是 config/keed.yml 里 sources 的 name），不区分大小写；
+# 行尾 `# #<issue 编号>` 注明是哪个 issue 写入的。加载时和 config/keed.yml 的 exclude_groups 合并。
+# 撤销：重新打开对应的 issue（或直接删掉这一行）。

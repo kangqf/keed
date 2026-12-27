@@ -163,6 +163,16 @@ Implemented: main（01–10、13–16 完成，11–12 待人工验收，17–18
 - 数据版本不是 1 时，显示"数据版本不兼容，请升级"。
 - 设备上只读，不保存 GitHub token；"读完"操作在手机上关闭 issue 完成。
 
+**订阅源管理（issue 命令，票 17）**
+
+- 用法和精读一致：owner 开一个标题为命令的 issue（打 `feed` 标签），`feed` 工作流在 issue 打开、重新打开或手动触发（填 issue 编号）时运行。只处理 owner 创建、标题以 `feed+:` / `feed-:` / `group-:` 开头的 issue（工作流 `if` 和 Python 各检查一次）；shell 里只传 issue 编号和事件类型。并发组按 issue 区分（`keed-feed-<编号>`），不和 daily、reading 共用。
+- 命令（票 18 的页面按钮生成同样的标题）：`feed+: <url> [分类id]` 添加；`feed-: <url>` 屏蔽一个源（规范化 URL 精确匹配）；`group-: <合集名>/<分组名>` 屏蔽一个 OPML 分组。解析宽松：多余空格、`<>` 包起来的 URL、分类id 和合集/分组名大小写都认。
+- `feed+`：先试抓。拿到 HTML 时自动发现 RSS：`<link rel="alternate">` 里 type 为 `application/rss+xml` 或 `application/atom+xml` 的都认，相对地址按页面 URL（有 `<base href>` 时按它）补全；多个时 RSS 优先、再按出现顺序取第一个，其他候选列在回复里。成功：回复源标题、最近 5 篇标题和每篇会被分到的类 → 追加到 `config/rss/CustomRSS.opml`（`keedCategory="<id>"` 固定分类，`keedIssue="<编号>"` 记来源；用 XML 库写入，属性自动转义，保留原有注释和排版）→ 关闭 issue。已经订阅过（任何合集里有同样的规范化 URL，输入地址和发现的 feed 地址都查）、返回 HTML 且发现不了 RSS、超时、HTTP 错误、解析失败、分类id 无效：只回复原因，不改配置，issue 保持打开。该源之前被 `feed-` 屏蔽过的，添加时顺便删掉屏蔽行；它本来就在某个合集里、只是被屏蔽了的，只解除屏蔽、不追加。
+- `feed-` / `group-`：写入 `config/blocked_feeds.txt` / `config/blocked_groups.txt`（每行一条，行尾 `# #<编号>`），回复这个源或分组近 7 天（含今天，按 data 分支 docs/feed 的 item.feed 或 collection+group 统计）被收录了多少篇，然后关闭 issue。已经屏蔽过（屏蔽列表里已有，或被 keed.yml 的 exclude_feeds / exclude_groups 排除）的回复「无需操作」并关闭。地址不在任何合集里、合集或分组不存在时回复原因，issue 保持打开。
+- 撤销：重新打开一个已经生效的命令 issue（这个 issue 写入的 OPML 行或屏蔽行还在）= 撤销，只删这个 issue 自己写入的那一条（按 `keedIssue` 或行尾 `#编号` 定位），回复后关闭。重新打开一个没有生效过的（之前失败的）命令 issue = 按当前标题重新执行。
+- 读取：`keedCategory` 优先于分组映射和关键词规则；屏蔽列表加载时和 keed.yml 的 exclude_feeds（子串）、exclude_groups（所有合集里同名分组）合并，文件不存在当作空列表。
+- 提交到 main：github-actions[bot] 身份，提交信息「订阅源：feed+ #N <源名>」「订阅源：feed- #N <源名>」「订阅源：group- #N <合集>/<分组>」「订阅源：撤销 feed+ #N <源名>」。只提交 CustomRSS.opml 和两个屏蔽列表。推送被拒绝时：拉取最新 main → 对齐过去 → 在最新文件上重新应用命令（重新检查是否已订阅 / 已屏蔽，不再联网）→ 提交 → 推送，最多 5 次；成功推送后才评论和关闭 issue。改动从第二天的每日抓取开始生效（daily 开始时读 main 的配置）。
+
 ## 测试决策
 
 - 好的测试只通过公开入口验证对外可见的行为：输出了哪些文件和 JSON 字段、发了哪些消息、界面状态和帧画面是什么样，不去断言内部函数的调用方式。只在系统边界做 mock：HTTP、GitHub API、SeaTalk webhook、时钟。
@@ -171,6 +181,7 @@ Implemented: main（01–10、13–16 完成，11–12 待人工验收，17–18
   2. 精读处理：issue 处理入口，注入假的 GitHub 客户端（issue 数据、评论、标题修改、打开的 issue 列表）和假的 HTTP 获取函数，断言全文 JSON、待读列表、精读网页的内容，以及发出的评论和标题修改。覆盖：非 owner 开的 issue 被忽略、feed 全文优先、回退到原网页、微信跳过原网页、失败时回复评论、关闭后从待读移到已读、重新打开后回到待读、没有全文的不进已读、已关闭 issue 的分页、HTML 到段落的各种元素。
   3. 推送端：推送入口，注入当前时间、假的站点读取函数（返回 fixture JSON）、记录型的发送函数和临时状态文件，断言发出的消息内容、条数、字节数和状态变化。覆盖：周末不发、9 点之前不发、周一合并三天、补推、最多回看 7 天、12 点提醒且只提醒一次、4000 字节切分和最多 3 条时自动缩减、发送失败时不更新状态、resend 不改状态。
   4. 阅读器：沿用上游已有的 `preview.c` 假网络回放和 `test_core.c` 单元断言（先例：tt_micro 正文内嵌、离线保存后重开）。把待读列表和全文的地址路由到 fixture，断言书架卡片、列表、阅读页、缓存同步和清理、断网时退回缓存、版本不兼容时的提示，并生成预览帧 PNG。宿主机上运行 `make test`，ASan/UBSan 下也要能通过。
+  5. 订阅源命令：命令处理入口 `handle_feed_issue`，注入假的 GitHub 客户端（issue 数据、评论、关闭）和假的 HTTP 获取函数，在临时仓库目录上断言 config/ 下的文件改动和评论。覆盖：每条命令的成功、失败、撤销，RSS 自动发现（相对地址、RSS 优先、其他候选），已订阅检查（规范化 URL、全部合集），特殊字符转义和 OPML 排版，近 7 天统计，keedCategory 进每日分类，屏蔽列表进加载；推送重试用本地裸仓库验证真实 git。
 - **跨端约定**：抓取端测试生成的 JSON 样本作为 fixture 提交，推送端和阅读器的测试直接使用这些样本。这样 JSON 格式变了，三端的测试会同时失败。
 - 真机验证（PW3 触摸方向、刷新波形）、真实 SeaTalk 群的显示效果、Actions 和 Pages 的端到端运行，属于人工验收，不放进自动化测试。
 

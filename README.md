@@ -10,6 +10,8 @@
 - `config/keed.yml`：订阅源、排除规则、分类映射、关键词、highlight 等全部配置
 - `config/rss/*.opml`：订阅源合集的本地副本（CustomRSS 是自己的源，最先加载；其余 4 个由每周工作流从上游更新）
 - `.github/workflows/daily.yml`：每天北京时间 07:30 抓取（也可手动触发），结果提交到 `data` 分支
+- `config/blocked_feeds.txt`、`config/blocked_groups.txt`：屏蔽列表（由 `feed-:` / `group-:` issue 命令维护，也可手工编辑），加载时和 keed.yml 的 `exclude_feeds` / `exclude_groups` 合并
+- `.github/workflows/feed.yml`：订阅源 issue 命令（见下面的「用 issue 管理订阅源」），改完配置提交到 `main`
 - `.github/workflows/refresh-opml.yml`：每周一北京时间 09:00 从上游更新 OPML，有变化就开（或更新）`bot/refresh-opml` 分支的 PR；上游源数量少于 10 个时视为异常并跳过
 - `tests/`：pytest。`tests/fixtures/site/` 是跨端 JSON 样本（站点索引 + 周六/周日/周一三天列表），推送端和阅读器的测试直接使用；由 `tests/test_fixtures_contract.py` 生成并校验，抓取端输出格式有意变化后用 `KEED_UPDATE_FIXTURES=1 python -m pytest tests/test_fixtures_contract.py` 重新生成
 - `pusher/`：本机推送端（只用标准库），部署见下面的「本机推送部署」
@@ -32,6 +34,22 @@
 
 - `docs/health.json`、`docs/health.html`（首页「抓取健康」链接）：本次运行成功和失败的源数，以及抓取失败的源和原因（HTTP 状态码、超时、`返回的是 HTML 页面` 表示源已失效或被 WAF 拦截等），定期据此清理 `exclude_feeds`
 - 降噪规则（排除分组/源/关键词、单源每天 10 篇上限）、分组映射、关键词分类规则、highlight 词都在 `config/keed.yml`
+
+## 用 issue 管理订阅源
+
+用法和 📖 精读一样：自己（owner）开一个 issue，标题写命令，打上 `feed` 标签（不打也会处理，标签只是方便筛选）。`feed` 工作流校验后改 `config/` 并以 github-actions[bot] 身份提交到 `main`（提交信息如「订阅源：feed+ #12 Example Blog」），在 issue 下回复结果。改动从**第二天的每日抓取**开始生效。
+
+| 标题 | 作用 |
+| --- | --- |
+| `feed+: <url> [分类id]` | 添加订阅源。`<url>` 可以是 RSS/Atom 地址，也可以是网站首页（自动从 `<link rel="alternate" type="application/rss+xml\|atom+xml">` 发现，有多个时优先 RSS，再按出现顺序，其他候选列在回复里）。分类id 可选：`vuln` `web` `redteam` `binary` `mobile` `threat` `cloud` `misc`，填了就把这个源固定到该分类 |
+| `feed-: <url>` | 屏蔽一个订阅源（按规范化 URL 精确匹配，不是子串） |
+| `group-: <合集名>/<分组名>` | 屏蔽整个 OPML 分组，例如 `group-: CyberSecurityRSS/Dev`（合集名是 keed.yml 里 sources 的 name，大小写不限） |
+
+- 解析是宽松的：多余空格、用 `<>` 包起来的 URL、大写的分类id 都可以，例如 `feed+:  <https://example.com/>  WEB`。
+- `feed+` 会先试抓：成功时回复源标题、最近 5 篇标题和每篇会被分到的类，写入 `config/rss/CustomRSS.opml`（outline 带 `keedCategory`、`keedIssue` 属性），然后关闭 issue。已经订阅过（任何合集里有同样的规范化 URL）、返回 HTML 且发现不了 RSS、超时、解析失败、分类id 无效时，只回复原因、不改配置、issue 保持打开（改标题后关闭再重新打开即可重试）。这个源之前被 `feed-` 屏蔽过的，添加时顺便解除屏蔽。
+- `feed-` / `group-` 写入 `config/blocked_feeds.txt` / `config/blocked_groups.txt`（行尾 `# #<issue>`），回复这个源或分组近 7 天被收录了多少篇，然后关闭 issue；已经屏蔽过的回复「无需操作」并关闭。
+- **撤销**：重新打开一个已经生效的命令 issue，会删掉这个 issue 自己写入的那一条（OPML 里 `keedIssue` 相同的 outline，或行尾 `# #<编号>` 相同的屏蔽行），回复后再关闭。
+- 只处理 owner 开的 issue（工作流 `if` 和 Python 各检查一次）。也可以到 Actions → feed → Run workflow 填 issue 编号重试。
 
 ## 本机推送部署
 
@@ -87,6 +105,7 @@ python3 -m pusher test                # 发一条格式测试消息
 pip install -r requirements-dev.txt
 python -m pytest                                  # 抓取端测试
 python -m crawler daily --data /tmp/keed-data     # 真实抓取，输出写到 /tmp/keed-data
+GITHUB_TOKEN=… python -m crawler feed --issue 12  # 处理订阅源命令 issue（不加 --push 只改本地文件、不提交）
 cd kindle && make test                            # Kindle 阅读器测试
 ```
 

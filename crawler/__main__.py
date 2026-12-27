@@ -4,6 +4,8 @@
     python -m crawler refresh-opml
     python -m crawler mark --data <dir> --issue <N> [--push]   # 精读：抓全文（--push：提交并推送 data 分支）
     python -m crawler reading --data <dir> [--push]            # 重建 reading.json / done.json
+    python -m crawler feed --issue <N> [--action opened|reopened] [--data <dir>] [--push]
+                                                               # 订阅源命令 issue（--push：提交并推送 main）
 """
 from __future__ import annotations
 
@@ -29,6 +31,11 @@ def main(argv=None) -> int:
     r = sub.add_parser("reading", help="重建 reading.json / done.json")
     r.add_argument("--data", required=True)
     r.add_argument("--push", action="store_true", help="重建后提交并推送 data 分支（带重试）")
+    fc = sub.add_parser("feed", help="处理订阅源命令 issue（feed+ / feed- / group-）")
+    fc.add_argument("--issue", type=int, required=True)
+    fc.add_argument("--action", default="opened", help="issues 事件的 action；reopened 且已生效 = 撤销")
+    fc.add_argument("--data", help="data 分支检出目录（统计近 7 天收录篇数）")
+    fc.add_argument("--push", action="store_true", help="改完提交并推送 main（带重试）")
     args = ap.parse_args(argv)
     cfg = load_config(args.config)
 
@@ -50,6 +57,11 @@ def main(argv=None) -> int:
         if args.push:
             publish(Path(args.data), cfg, gh, GitRepo(Path(args.data)), "data: 重建待读和已读列表")
         return 0
+    if args.cmd == "feed":
+        from .feedcmd import MainRepo, handle_feed_issue
+        root = Path(cfg["_root"])
+        return handle_feed_issue(root, cfg, args.issue, data_dir=Path(args.data) if args.data else None,
+                                 action=args.action, repo=MainRepo(root) if args.push else None)
     return 1
 
 
