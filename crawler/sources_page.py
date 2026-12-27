@@ -15,7 +15,9 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from .fetch import FeedResult
-from .site import FEED_ADD, FEED_BLOCK, GROUP_BLOCK, SCHEMA_VERSION, TZ_NOTE, dump_json, feed_issue_base, html_page, load_json
+from .config import custom_section
+from .site import (FEED_ADD, FEED_BLOCK, GROUP_BLOCK, SCHEMA_VERSION, TZ_NOTE, categories_meta, dump_json,
+                   feed_issue_base, html_page, load_json, sections_meta)
 from .sources import Blocklist, read_collection
 from .util import normalize_url
 
@@ -93,16 +95,20 @@ def build_sources(docs: Path, cfg: dict, results: list[FeedResult], today: date,
         group_pos.setdefault((f.collection, f.group), len(group_pos))
     rows.sort(key=lambda kv: group_pos[(kv[1][1].collection, kv[1][1].group)])
 
+    first = (cfg.get("sections") or [{"id": ""}])[0]["id"]
     out_feeds = []
     for key, (_, f, blk) in rows:
-        e = {"url": f.url, "title": f.title, "collection": f.collection, "group": f.group}
+        e = {"url": f.url, "title": f.title, "section": f.section if f.section is not None else first,
+             "collection": f.collection, "group": f.group}
+        if f.old_url:
+            e["old_url"] = f.old_url
         if f.category:
             e["pin"] = f.category
         e.update({"week": week.get(key, 0), "read": reads.get(key, 0), "status": status.get(key), "blocked": blk})
         out_feeds.append(e)
     groups = [{**g, "feeds": sum(1 for f in every if blocks.matches_group(g, f))} for g in blocks.blocked_groups()]
     return {"v": SCHEMA_VERSION, "updated": updated, "week_from": week_from,
-            "categories": [{"id": c["id"], "name": c["name"]} for c in cfg["categories"]],
+            "sections": sections_meta(cfg), "categories": categories_meta(cfg),
             "feeds": out_feeds, "blocked_groups": groups}
 
 
@@ -121,7 +127,7 @@ def _js(v) -> str:
 # 主列表只放没被屏蔽的源：默认按分组（带分组标题和「屏蔽分组」），可按近 7 天篇数 / 精读次数 / 失败排序（相同的保持原顺序）；
 # 每批渲染 BATCH 行，「显示更多」按钮（支持 IntersectionObserver 的浏览器滚到底自动加载）。
 _SCRIPT = r"""(function(){
-var BASE=__BASE__,ISSUES=__ISSUES__,CMD=__CMD__,BATCH=__BATCH__,NEWCAT=__NEWCAT__,CATS={};
+var BASE=__BASE__,ISSUES=__ISSUES__,CMD=__CMD__,BATCH=__BATCH__,NEWCAT=__NEWCAT__,CATS={},SECS={};
 function $(id){return document.getElementById(id);}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){
 return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c];});}
@@ -143,9 +149,10 @@ m.innerHTML="已打开 GitHub 新建 issue，提交后由 Action 试抓并写入
 var all=[],shown=[],n=0,grouped=true,last=null,gcount={},summary="";
 function failed(f){return f.status!=null&&f.status!=="ok";}
 function key(f,s){return s==="week"?f.week:s==="read"?f.read:(failed(f)?1:0);}
-function gk(f){return f.collection+"\n"+f.group;}
+function gk(f){return f.section+"\n"+f.collection+"\n"+f.group;}
+function sec(f){return SECS[f.section]?SECS[f.section]+" · ":"";}
 function header(f){
-var h='<li class="g"><b>'+esc(f.collection)+(f.group?" / "+esc(f.group):"（未分组）")+'</b> <span class="sub">('+gcount[gk(f)]+')</span>';
+var h='<li class="g"><b>'+esc(sec(f)+f.collection)+(f.group?" / "+esc(f.group):"（未分组）")+'</b> <span class="sub">('+gcount[gk(f)]+')</span>';
 if(f.group)h+=" "+link(issueUrl(CMD.group+" "+f.collection+"/"+f.group),"屏蔽分组","act");
 return h+"</li>";}
 function status(f){
@@ -153,7 +160,7 @@ if(f.status==="ok")return "✓ 正常";
 if(f.status==null)return "未抓取";
 return '<span class="bad">✗ '+esc(f.status)+"</span>";}
 function row(f){
-var meta=(grouped?"":esc(f.collection+(f.group?" / "+f.group:""))+" · ")+"近 7 天 "+f.week+" 篇 · 精读 "+f.read+" · "+status(f);
+var meta=(grouped?"":esc(sec(f)+f.collection+(f.group?" / "+f.group:""))+" · ")+"近 7 天 "+f.week+" 篇 · 精读 "+f.read+" · "+status(f);
 return '<li data-url="'+esc(f.url)+'">'+link(f.url,esc(f.title||f.url))+
 (f.pin?' <span class="sub">固定：'+esc(CATS[f.pin]||f.pin)+"</span>":"")+" "+
 link(issueUrl(CMD.block+" "+f.url),"屏蔽","act")+'<div class="m">'+esc(f.url)+'</div><div class="m">'+meta+"</div></li>";}
@@ -186,6 +193,7 @@ if(typeof fetch!=="function"){$("msg").textContent="浏览器不支持 fetch，�
 fetch("sources.json",{cache:"no-store"}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
 .then(function(d){all=d.feeds||[];gcount={};var nb=0,cs=d.categories||[];
 for(var j=0;j<cs.length;j++)CATS[cs[j].id]=cs[j].name;
+var ss=d.sections||[];for(j=0;j<ss.length;j++)SECS[ss[j].id]=ss[j].name;
 for(var i=0;i<all.length;i++){var f=all[i];if(f.blocked){nb++;continue;}gcount[gk(f)]=(gcount[gk(f)]||0)+1;}
 summary="共 "+all.length+" 个源（已屏蔽 "+nb+"）· 近 7 天从 "+d.week_from+" 起 · 更新于 "+d.updated+__TZNOTE__;
 render();blocked(d);})
@@ -198,14 +206,22 @@ NEW_CATEGORY = "__new__"   # 下拉框「新分类…」的值（票 19）
 
 def _write_sources_html(docs: Path, cfg: dict) -> None:
     repo = cfg.get("repo", "")
-    cats = [(c["id"], c["name"]) for c in cfg["categories"]]
+    # 下拉框按大类分组列出全部分类；「自动分类」= 归入 CustomRSS 所在的大类（个人资讯）
+    secs = cfg.get("sections") or [{"id": "", "name": ""}]
+    first = secs[0]["id"]
+    custom = custom_section(cfg)
+    auto = next((x["name"] for x in secs if x["id"] == custom and x["name"]), "")
     script = (_SCRIPT.replace("__BASE__", _js(feed_issue_base(repo)))
               .replace("__ISSUES__", _js(f"https://github.com/{repo}/issues/"))
               .replace("__CMD__", _js({"add": FEED_ADD, "block": FEED_BLOCK, "group": GROUP_BLOCK}))
               .replace("__NEWCAT__", _js(NEW_CATEGORY)).replace("__TZNOTE__", _js(TZ_NOTE)).replace("__BATCH__", str(BATCH)))
-    options = ('<option value="">自动分类</option>' + "".join(
-        f'<option value="{html.escape(i)}">{html.escape(n)}</option>' for i, n in cats)
-        + f'<option value="{NEW_CATEGORY}">新分类…</option>')
+    opt_groups = []
+    for sec in secs:
+        cats = [c for c in cfg["categories"] if c.get("section", first) == sec["id"]]
+        opts = "".join(f'<option value="{html.escape(c["id"])}">{html.escape(c["name"])}</option>' for c in cats)
+        opt_groups.append(f'<optgroup label="{html.escape(sec["name"])}">{opts}</optgroup>' if sec["name"] else opts)
+    options = (f'<option value="">自动分类{"（" + html.escape(auto) + "）" if auto else ""}</option>' + "".join(opt_groups)
+               + f'<option value="{NEW_CATEGORY}">新分类…</option>')
     body = (
         '<nav class="sub"><a href="index.html">← 全部日期</a></nav>'
         "<h1>keed · 订阅源</h1>"
@@ -215,7 +231,8 @@ def _write_sources_html(docs: Path, cfg: dict) -> None:
         '<input id="addnew" type="text" placeholder="新分类名（例如：供应链安全）" autocomplete="off" hidden>'
         '<button type="submit">添加</button>'
         f'<p id="addmsg" class="sub">会打开 GitHub 新建 issue（标题 <code>{html.escape(FEED_ADD)} 地址 [分类]</code>），'
-        "提交后由 Action 试抓并写入配置，第二天抓取生效。选「新分类…」会新建一个分类。</p></form>"
+        "提交后由 Action 试抓并写入配置，第二天抓取生效。手动添加的源属于大类「个人资讯」；选了别的分类就固定到那个分类，"
+        "选「新分类…」会在「个人资讯」里新建一个分类。</p></form>"
         "<noscript><p>这个页面需要 JavaScript：订阅源列表从 sources.json 加载，搜索、排序和按钮都由脚本生成。"
         "没有 JavaScript 时可以直接查看 sources.json，或在 GitHub 新建标题为 "
         f"<code>{html.escape(FEED_ADD)} 地址</code> / <code>{html.escape(FEED_BLOCK)} 地址</code> / "

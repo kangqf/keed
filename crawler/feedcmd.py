@@ -28,7 +28,7 @@ from typing import Callable
 from urllib.parse import urljoin, urlsplit
 
 from .classify import Classifier
-from .config import (CATEGORIES_EXTRA_FILE, CATEGORIES_EXTRA_HEADER, extra_line, merge_categories,
+from .config import (CATEGORIES_EXTRA_FILE, CATEGORIES_EXTRA_HEADER, custom_section, extra_line, merge_categories,
                      parse_extra_line, read_extra_categories)
 from .fetch import Getter, http_get, looks_like_html, parse_feed
 from .gh import GitHubClient, GitRepo, is_owner_command, issue_labels, publish_with_retry
@@ -424,8 +424,9 @@ def one_line(s: str, n: int = 80) -> str:
 def usage(cfg: dict) -> str:
     cats = " / ".join(f"`{c['id']}`" for c in cfg.get("categories", []))
     return ("命令格式（标题）：\n"
-            f"- `{FEED_ADD} <url> [分类]`：添加订阅源（RSS 地址或网站首页）；分类可选，填现有分类的 id 或名称（{cats}），"
-            "都不是就新建一个这个名字的分类\n"
+            f"- `{FEED_ADD} <url> [分类]`：添加订阅源（RSS 地址或网站首页），写进手动添加的合集 CustomRSS（大类「个人资讯」）；"
+            f"分类可选：不填归入「个人资讯」，填现有分类的 id 或名称（{cats}）就固定到那个分类，"
+            "都不是就在「个人资讯」里新建一个这个名字的分类\n"
             f"- `{FEED_BLOCK} <url>`：屏蔽一个订阅源（按规范化 URL 精确匹配）\n"
             f"- `{GROUP_BLOCK} <合集名>/<分组名>`：屏蔽整个 OPML 分组")
 
@@ -477,9 +478,9 @@ def plan_add(ctx: Ctx, cmd: Command) -> Change:
 
 
 def current_categories(ctx: Ctx) -> list[dict]:
-    """keed.yml 的分类 + 当前（拉取最新 main 之后的）categories_extra.txt。"""
+    """keed.yml 的分类 + 当前（拉取最新 main 之后的）categories_extra.txt（新分类属于 CustomRSS 所在的大类）。"""
     base = ctx.cfg.get("_yml_categories", ctx.cfg.get("categories", []))
-    return merge_categories(base, read_extra_categories(ctx.root))
+    return merge_categories(base, read_extra_categories(ctx.root), custom_section(ctx.cfg))
 
 
 def _squash(s: str) -> str:
@@ -501,7 +502,8 @@ def new_category_id(name: str, taken: set[str]) -> str:
 
 def resolve_category(ctx: Ctx, text: str) -> tuple[str, str, bool]:
     """feed+ 的分类文本 → (id, 名称, 是否新建)。先按 id（不区分大小写），再按名称（忽略空格、不区分大小写），
-    都匹配不上就新建（只算出 id，写文件由调用方做）。"""
+    都匹配不上就新建（只算出 id，写文件由调用方做）。可以匹配任何大类的分类（固定到别的大类的分类，文章就进那个大类）；
+    新分类属于 CustomRSS 所在的大类（个人资讯）。"""
     cats = current_categories(ctx)
     for c in cats:
         if c["id"].lower() == text.lower():
@@ -607,14 +609,16 @@ def _added_comment(ctx: Ctx, url: str, p: Probe, title: str, unblocked_by: str, 
     elif cat_id:
         lines.append(f"- 分类：固定为 {names[cat_id]}（`{cat_id}`）")
     else:
-        lines.append("- 分类：自动（按关键词规则）")
+        sec = next((x for x in ctx.cfg.get("sections") or [] if x["id"] == custom_section(ctx.cfg)), None)
+        lines.append("- 分类：自动（按关键词规则）" if not sec or sec.get("rules")
+                     else f"- 分类：自动（归入大类「{sec['name']}」）")
     if unblocked_by:
         lines.append(f"- 这个源之前被 {unblocked_by} 屏蔽，已顺便解除屏蔽")
     lines.append(f"- 写入 `{ctx.custom_rel()}`（`keedIssue=\"{ctx.number}\"`）；重新打开这个 issue 即可撤销")
     entries = sorted(p.entries, key=lambda e: -(e.ts or 0))[:PREVIEW_N]
     lines += ["", f"最近 {len(entries)} 篇和会被分到的类：" if entries else "feed 里暂时没有文章。"]
     for e in entries:
-        cat = clf.category("", e.title, e.summary, pinned=cat_id)
+        cat = clf.category("", e.title, e.summary, pinned=cat_id, section=custom_section(ctx.cfg))
         hot = "🔥 " if clf.hot(e.title) else ""
         lines.append(f"- {hot}{code(e.title)} → {names.get(cat, cat)}")
     return "\n".join(lines)

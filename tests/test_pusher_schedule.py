@@ -34,7 +34,7 @@ def test_monday_merges_saturday_sunday_and_monday_into_one_digest(run):
     code, rec = run(["run"], now=at(2026, 12, 28, 9, 15))
     assert code == 0
     text = "\n".join(sent_texts(rec))
-    assert "keed 安全资讯 · 2026-12-26 ~ 2026-12-28" in text
+    assert "keed 个人资讯 · 2026-12-26 ~ 2026-12-28" in text
     assert "共 14 篇" in text  # 3 + 7 + 4
     for title in ("Exploiting SSRF via PDF render", "Kerberos 约束委派攻击实战", "供应链投毒：npm 包植入窃密木马"):
         assert title in text
@@ -62,7 +62,7 @@ def test_first_run_without_state_pushes_only_today(run):
     code, rec = run(["run"], now=at(2026, 12, 28, 10))
     assert code == 0
     text = "\n".join(sent_texts(rec))
-    assert "keed 安全资讯 · 2026-12-28" in text and "2026-12-26" not in text
+    assert "keed 个人资讯 · 2026-12-28" in text and "2026-12-26" not in text
     assert "共 4 篇" in text
     assert "Kerberos 约束委派攻击实战" not in text  # 周日的
     assert json.loads(run.state.read_text(encoding="utf-8"))["last_pushed"] == "2026-12-28"
@@ -86,7 +86,7 @@ def test_catches_up_days_missed_while_mac_was_off(run):
     code, rec = run(["run"], now=at(2026, 12, 28, 9, 5), site=site)
     assert code == 0
     text = "\n".join(sent_texts(rec))
-    assert "keed 安全资讯 · 2026-12-24 ~ 2026-12-28" in text
+    assert "keed 个人资讯 · 2026-12-24 ~ 2026-12-28" in text
     assert "共 16 篇" in text  # 1 + 1 + 3 + 7 + 4
     assert "2026-12-24 的文章" in text and "2026-12-25 的文章" in text
     assert "2026-12-23 的文章" not in text and "2026-12-22 的文章" not in text
@@ -99,7 +99,7 @@ def test_looks_back_at_most_seven_days(run):
     code, rec = run(["run"], now=at(2026, 12, 28, 9, 5), site=site)
     assert code == 0
     text = "\n".join(sent_texts(rec))
-    assert "keed 安全资讯 · 2026-12-22 ~ 2026-12-28" in text  # 含今天共 7 天
+    assert "keed 个人资讯 · 2026-12-22 ~ 2026-12-28" in text  # 含今天共 7 天
     assert "共 18 篇" in text  # 12-22 ~ 12-25 各 1 篇 + 样本 14 篇；12-16 ~ 12-21 不算
     assert f"{SITE}/day/2026-12-22.html" in text
     assert f"{SITE}/day/2026-12-21.html" not in text
@@ -117,7 +117,7 @@ def test_send_failure_keeps_state_and_next_run_retries(run, capsys):
 
     code, rec = run(["run"], now=at(2026, 12, 28, 9, 30))
     assert code == 0
-    assert "keed 安全资讯 · 2026-12-26 ~ 2026-12-28" in "\n".join(sent_texts(rec))
+    assert "keed 个人资讯 · 2026-12-26 ~ 2026-12-28" in "\n".join(sent_texts(rec))
     assert json.loads(run.state.read_text(encoding="utf-8"))["last_pushed"] == "2026-12-28"
 
 
@@ -148,7 +148,7 @@ def test_today_missing_after_noon_reminds_once_then_pushes_earlier_days(run):
     texts = sent_texts(rec)
     assert "2026-12-28" in texts[0] and "还没" in texts[0] and ACTIONS_URL in texts[0]
     digest = "\n".join(texts[1:])
-    assert "keed 安全资讯 · 2026-12-26 ~ 2026-12-27" in digest and "共 10 篇" in digest
+    assert "keed 个人资讯 · 2026-12-26 ~ 2026-12-27" in digest and "共 10 篇" in digest
     assert json.loads(run.state.read_text(encoding="utf-8")) == {"last_pushed": "2026-12-27",
                                                                  "last_reminded": "2026-12-28"}
 
@@ -164,7 +164,7 @@ def test_digest_still_goes_out_when_data_arrives_after_the_reminder(run):
     texts = sent_texts(rec)
     assert all(ACTIONS_URL not in t for t in texts)
     text = "\n".join(texts)
-    assert "keed 安全资讯 · 2026-12-28" in text and "共 4 篇" in text
+    assert "keed 个人资讯 · 2026-12-28" in text and "共 4 篇" in text
     assert json.loads(run.state.read_text(encoding="utf-8")) == {"last_pushed": "2026-12-28",
                                                                  "last_reminded": "2026-12-28"}
 
@@ -198,7 +198,7 @@ def test_merged_days_are_deduplicated_by_id(run):
     code, rec = run(["run"], now=at(2026, 12, 28, 9, 15), site=FakeSite({f"{SITE}/feed/2026-12-28.json": mon}))
     assert code == 0
     text = "\n".join(sent_texts(rec))
-    assert text.startswith("**keed 安全资讯 · 2026-12-26 ~ 2026-12-28**")
+    assert text.startswith("**keed 个人资讯 · 2026-12-26 ~ 2026-12-28**")
     assert "共 14 篇" in text
     assert text.count("Exploiting SSRF via PDF render") == 1
 
@@ -316,5 +316,5 @@ def test_partial_failure_then_digest_changes_resends_the_whole_new_digest(run):
     assert code == 0
     texts = sent_texts(rec)
     assert texts == full
-    assert "keed 安全资讯 · 2026-12-26 ~ 2026-12-29" in texts[0]
+    assert "keed 个人资讯 · 2026-12-26 ~ 2026-12-29" in texts[0]
     assert json.loads(run.state.read_text(encoding="utf-8"))["last_pushed"] == "2026-12-29"

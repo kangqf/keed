@@ -1,0 +1,94 @@
+# 换了地址的源（2026-12-27 源梳理）：读取 OPML 时把旧地址换成新地址，合集和分组不变。
+# 每行 `旧地址<TAB>新地址`，# 后面是原因。旧地址失效后找到的新地址，或者旧地址会重定向到新地址。
+
+http://blog.csdn.net/21cnbao/rss/list	https://rss.csdn.net/21cnbao/rss/map  # 旧地址失效，新地址按 CSDN 规则改写
+http://blog.csdn.net/Innost/rss/list	https://rss.csdn.net/Innost/rss/map  # 旧地址失效，新地址按 CSDN 规则改写
+http://blog.csdn.net/ariesjzj/rss/list	https://rss.csdn.net/ariesjzj/rss/map  # 旧地址失效，新地址按 CSDN 规则改写
+http://blog.csdn.net/laczff21/rss/list	https://rss.csdn.net/laczff21/rss/map  # 旧地址失效，新地址按 CSDN 规则改写
+http://blog.csdn.net/nokiaguy/rss/list	https://rss.csdn.net/nokiaguy/rss/map  # 旧地址失效，新地址按 CSDN 规则改写
+http://blog.csdn.net/qdsw123/rss/list	https://rss.csdn.net/qdsw123/rss/map  # 旧地址失效，新地址按 CSDN 规则改写
+http://blog.gdssecurity.com/labs/atom.xml	https://www.levelblue.com/blogs/spiderlabs-blog/rss.xml  # 旧地址失效，新地址来自网站首页的 RSS 链接，域名变了（可能被收购或换了域名）
+http://blog.thinkst.com/feeds/posts/default	https://blog.thinkst.com/feed  # 旧地址失效，新地址来自网站首页的 RSS 链接
+http://d3adend.org/blog/?feed=rss2	https://d3adend.org/blog/index.xml  # 旧地址失效，新地址是网站上的常见 feed 路径
+http://feeds.feedburner.com/mobiletuts	https://tutsplus.com/posts.atom  # 旧地址失效，新地址来自网站首页的 RSS 链接，域名变了（可能被收购或换了域名）
+http://feeds.feedburner.com/travisaltman	http://travisaltman.com/feed.xml  # 旧地址失效，新地址来自网站首页的 RSS 链接，域名变了（可能被收购或换了域名）
+http://hexblog.com/index.xml	https://hex-rays.com/blog/rss.xml  # 旧地址失效，新地址是网站上的常见 feed 路径，域名变了（可能被收购或换了域名）
+http://secunia.com/blog_rss/blog.rss	https://www.flexera.com/blog/feed/  # 旧地址失效，新地址是网站上的常见 feed 路径，域名变了（可能被收购或换了域名）
+http://securosis.com/feeds/blog-complete	https://securosis.com/blog/index.xml  # 旧地址失效，新地址来自网站首页的 RSS 链接
+http://www.android-decompiler.com/blog/feed/	https://www.pnfsoftware.com/blog/feed/  # 旧地址失效，新地址来自网站首页的 RSS 链接，域名变了（可能被收购或换了域名）
+http://www.securitysift.com/?feed=rss	https://mikeczumak.com/feed  # 旧地址失效，新地址来自网站首页的 RSS 链接，域名变了（可能被收购或换了域名）
+https://blog.chichou.me/atom.xml	https://codecolor.ist/feed.xml  # 旧地址失效，新地址来自网站首页的 RSS 链接，域名变了（可能被收购或换了域名）
+https://blog.gdssecurity.com/labs/rss.xml	https://www.levelblue.com/blogs/spiderlabs-blog/rss.xml  # 旧地址失效，新地址来自网站首页的 RSS 链接，域名变了（可能被收购或换了域名）
+https://blog.zecops.com/feed/	https://www.jamf.com/blog/rss/  # 旧地址失效，新地址是网站上的常见 feed 路径，域名变了（可能被收购或换了域名）
+https://embeddedbits.org/index.xml	https://sergioprado.blog/index.xml  # 旧地址失效，新地址来自网站首页的 RSS 链接，域名变了（可能被收购或换了域名）
+https://exp10it.cn/index.xml	https://exp10it.io/rss.xml  # 旧地址失效，新地址来自网站首页的 RSS 链接，域名变了（可能被收购或换了域名）
+https://labs.bishopfox.com/tech-blog/rss.xml	https://bishopfox.com/feeds/blog.rss  # 旧地址失效，新地址是网站上的常见 feed 路径，域名变了（可能被收购或换了域名）
+https://rastamouse.me/feed/	https://rastamouse.me/feed.xml  # 旧地址失效，新地址是网站上的常见 feed 路径
+https://thisissecurity.stormshield.com/feed/	https://www.stormshield.com/feed/  # 旧地址失效，新地址来自网站首页的 RSS 链接，域名变了（可能被收购或换了域名）
+https://www.rsa.com/en-us/blog/rss.xml	https://www.rsa.com/blog/feed/  # 旧地址失效，新地址是网站上的常见 feed 路径
+https://www.rtcsec.com/index.xml	https://www.enablesecurity.com/blog/index.xml  # 旧地址失效，新地址来自网站首页的 RSS 链接，域名变了（可能被收购或换了域名）
+https://www.securitysift.com/feed/	https://mikeczumak.com/feed  # 旧地址失效，新地址来自网站首页的 RSS 链接，域名变了（可能被收购或换了域名）
+https://www.silentrobots.com/atom.xml	https://silentrobots.com/index.xml  # 旧地址失效，新地址来自网站首页的 RSS 链接
+https://www.synercomm.com/blog/tag/shellntel/	https://www.synercomm.com/feed/  # 旧地址失效，新地址来自网站首页的 RSS 链接
+https://ysamm.com/?feed=rss2	https://ysamm.com/feed  # 旧地址失效，新地址是网站上的常见 feed 路径
+http://axiaoxin.com/feeds/	https://blog.axiaoxin.com/index.xml  # 重定向
+http://blog.cnpanda.net/feed/atom	https://www.cnpanda.net/feed.xml  # 重定向
+http://blog.flanker017.me/?feed=rss2&lang=zh-cn	http://blog.flanker017.me/feed/?lang=zh-cn  # 重定向
+http://blog.malwarebytes.org/feed/	https://www.malwarebytes.com/blog/feed/index.xml  # 重定向
+http://blog.malwaremustdie.org/atom.xml	https://blog.malwaremustdie.org/feeds/posts/default?alt=atom  # 重定向
+http://blog.portswigger.net/feeds/posts/default	https://portswigger.net/blog/rss  # 重定向
+http://cerbero-blog.com/?feed=rss2	https://cerbero-blog.com/feed/  # 重定向
+http://feeds.feedburner.com/GrahamCluleysBlog	https://grahamcluley.com/feed/  # 重定向
+http://ganeshtiwaridotcomdotnp.blogspot.com/feeds/posts/default	http://feeds.feedburner.com/blogspot/UgXPq  # 重定向
+http://googleonlinesecurity.blogspot.com/feeds/posts/default	http://feeds.feedburner.com/GoogleOnlineSecurityBlog  # 重定向
+http://googleprojectzero.blogspot.com/feeds/posts/default	https://projectzero.google/feed.xml  # 重定向
+http://gynvael.coldwind.pl/rss_pl.php	https://feeds.feedburner.com/GynvaelColdwindPL  # 重定向
+http://podcast.securityweekly.com/rss	https://sites.libsyn.com/18678/rss  # 重定向
+http://reedcorner.net/feed/	https://www.thomasreedphoto.com/feed/  # 重定向
+http://securityaffairs.co/wordpress/feed	https://securityaffairs.com/feed  # 重定向
+http://www.blackploit.com/feeds/posts/default	http://feeds.feedburner.com/Hacking-blackploit  # 重定向
+http://www.cnblogs.com/goodhacker/rss	https://feed.cnblogs.com/blog/u/85404/rss/  # 重定向
+http://www.darkoperator.com/blog/atom.xml	https://www.darkoperator.com/blog?format=rss  # 重定向
+http://www.hboeck.de/feeds/index.rss2	https://blog.hboeck.de/feeds/index.rss2  # 重定向
+http://www.phpmyadmin.net/home_page/security/index.xml	https://www.phpmyadmin.net/security/feed/  # 重定向
+http://www.schneier.com/blog/index.rdf	https://www.schneier.com/feed/atom/  # 重定向
+https://adam.shostack.org/blog/feed/	https://shostack.org/feed.xml  # 重定向
+https://blog.bushwhackers.ru/rss/	https://blog.bushwhackers.ru/feed.xml  # 重定向
+https://blog.filippo.io/rss/	https://words.filippo.io/rss/  # 重定向
+https://blog.google/technology/ai/rss/	https://blog.google/innovation-and-ai/technology/ai/rss/  # 重定向
+https://blog.intigriti.com/feed/	https://www.intigriti.com/blog/feed  # 重定向
+https://blog.jonlu.ca/feed.xml	https://jonlu.ca/feed.xml  # 重定向
+https://blog.nviso.be/feed/?alt=rss	https://blog.nviso.eu/feed/?alt=rss  # 重定向
+https://blog.projectdiscovery.io/rss/	https://projectdiscovery.io/rss.xml  # 重定向
+https://blog.ryotak.me/index.xml	https://blog.ryotak.net/index.xml  # 重定向
+https://blog.securitybreached.org/feed/	https://blog.securitybreached.org/rss.xml  # 重定向
+https://blog.torproject.org/blog/feed	https://blog.torproject.org/feed.xml  # 重定向
+https://blog.trailofbits.com/feed/	https://blog.trailofbits.com/index.xml  # 重定向
+https://blog.xpnsec.com/rss.xml	https://blog.xpnsec.com/index.xml  # 重定向
+https://blog.xpnsec.com/rss/	https://blog.xpnsec.com/index.xml  # 重定向
+https://blog.zeddyu.info/atom.xml	https://blog.zeddyu.info/feed.xml  # 重定向
+https://blog.zgsec.cn/index.php/feed	https://blog.zgsec.cn/feed/  # 重定向
+https://bughunters.google.com/feed/en	https://bughunters.google.com/feed  # 重定向
+https://danielmiessler.com/feed/	https://danielmiessler.com/feed.rss  # 重定向
+https://exp10it.io/index.xml	https://exp10it.io/rss.xml  # 重定向
+https://fdlucifer.github.io/atom.xml	https://lucifer11.xyz/atom.xml  # 重定向
+https://insights.sei.cmu.edu/cert/rss.xml	https://www.sei.cmu.edu/blog/feeds/topic/certcc/atom/  # 重定向
+https://micahflee.com/feed/	https://micahflee.com/rss/  # 重定向
+https://momo5502.com/posts/index.xml	https://heumann.dev/posts/index.xml  # 重定向
+https://nikic.github.io/rss.xml	https://www.npopov.com/rss.xml  # 重定向
+https://objective-see.com/rss.xml	https://objective-see.org/rss.xml  # 重定向
+https://openai.com/blog/rss.xml	https://openai.com/news/rss.xml  # 重定向
+https://overflow.host/atom.xml	https://www.overflow.host/rss.xml  # 重定向
+https://randhome.io/index.xml	https://maynier.eu/index.xml  # 重定向
+https://rez0.blog/feed.xml	https://josephthacker.com/feed.xml  # 重定向
+https://securityaffairs.co/wordpress/category/data-breach/feed	https://securityaffairs.com/category/data-breach/feed  # 重定向
+https://simone.org/feed/	https://simone.org/rss/  # 重定向
+https://www.bitdefender.com/blog/api/rss/labs/	https://www.bitdefender.com/nuxt/api/en-us/rss/labs/  # 重定向
+https://www.bunniestudios.com/blog/?feed=rss2	https://www.bunniestudios.com/blog/feed/  # 重定向
+https://www.cnblogs.com/backlion/rss	https://feed.cnblogs.com/blog/u/313482/rss/  # 重定向
+https://www.cnpanda.net/feed/	https://www.cnpanda.net/feed.xml  # 重定向
+https://www.shielder.it/blog/index.xml	https://www.shielder.com/blog/index.xml  # 重定向
+https://www.sonarsource.com/rss.xml	https://www.sonarsource.com/rss/blog.xml  # 重定向
+https://www.trustedsec.com/feed/	https://trustedsec.com/feed.rss  # 重定向
+https://xianzhi2rss.xlab.app/feed.xml	https://xz.aliyun.com/feed  # 重定向
+https://zeltser.com/feed/	https://zeltser.com/rss.xml  # 重定向

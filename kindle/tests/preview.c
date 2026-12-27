@@ -1548,7 +1548,7 @@ int main(int argc, char **argv) {
         CHECK(home_layout_problem(&app, &prob_noff) == NULL && prob_noff == 2,
               "预览屏书架：5 张卡片 + 离线区标题行与 1 篇离线文章，点击区不重叠、不出屏");
         app_keed_card_sub(&app, sub, sizeof(sub));
-        CHECK(strcmp(sub, "安全资讯精读 · 点按同步待读列表") == 0, "keed 卡片未同步时不显示篇数");
+        CHECK(strcmp(sub, "个人资讯精读 · 点按同步待读列表") == 0, "keed 卡片未同步时不显示篇数");
         CHECK(fake.n_keed_list == 0 && fake.n_keed_done == 0, "书架不预取待读 / 已读列表");
 
         pc.modal_log[0] = '\0';

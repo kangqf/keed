@@ -150,7 +150,8 @@ def test_feed_add_direct_rss_appends_to_custom_opml_replies_preview_and_closes(r
     for p in POSTS[:5]:
         assert p["title"] in body
     assert POSTS[5]["title"] not in body
-    assert "漏洞与利用" in body and "威胁情报与恶意软件" in body
+    # 手动添加的源不填分类：归入大类「个人资讯」（不走安全资讯的关键词规则）
+    assert "自动（归入大类「个人资讯」）" in body and "→ 个人资讯" in body
     assert gh.closed == [5]
     # 下一次每日抓取会加载它
     assert NEW_FEED in [f.url for f in load_feeds(cfg)]
@@ -861,9 +862,11 @@ def test_daily_run_puts_articles_of_feed_pinned_to_new_category_under_it(repo, t
     run_daily(data, nxt, getter=FakeHTTP({NEW_FEED: rss("New Blog", POSTS[:2])}), now=bj(2026, 12, 28, 7, 30))
     day = json.loads((data / "docs/feed/2026-12-28.json").read_text(encoding="utf-8"))
     assert {it["category"] for it in day["items"]} == {"c-30caea"}
-    assert [c["id"] for c in day["categories"]][-2:] == ["c-30caea", "misc"]
-    assert {"id": "c-30caea", "name": "供应链安全"} in day["categories"]
+    # feed+ 新建的分类属于 CustomRSS 所在的大类「个人资讯」
+    assert [c["id"] for c in day["categories"]][-3:] == ["personal", "c-30caea", "feedly"]
+    assert {"id": "c-30caea", "name": "供应链安全", "section": "personal"} in day["categories"]
+    assert {it["section"] for it in day["items"]} == {"personal"}
     page = (data / "docs/day/2026-12-28.html").read_text(encoding="utf-8")
     assert "供应链安全" in page
     idx = json.loads((data / "docs/index.json").read_text(encoding="utf-8"))
-    assert {"id": "c-30caea", "name": "供应链安全"} in idx["categories"]
+    assert {"id": "c-30caea", "name": "供应链安全", "section": "personal"} in idx["categories"]

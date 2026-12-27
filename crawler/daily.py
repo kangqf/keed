@@ -9,7 +9,7 @@ from pathlib import Path
 from .classify import Classifier
 from .enrich import enrich
 from .fetch import FeedResult, Getter, fetch_all, http_get
-from .site import load_json, prune, write_day, write_day_html, write_health, write_index
+from .site import load_json, prune, rank_key, write_day, write_day_html, write_health, write_index
 from .sources import load_feeds
 from .sources_page import write_sources
 from .state import Seen
@@ -63,6 +63,7 @@ def build_items(results: list[FeedResult], cfg: dict, seen: Seen, now_ts: int, t
                 continue
             titles.add(nt)
             hot = clf.hot(e.title)
+            cat = clf.category(res.feed.group, e.title, e.summary, pinned=res.feed.category, section=res.feed.section)
             item = {
                 "id": iid,
                 "title": e.title,
@@ -73,7 +74,8 @@ def build_items(results: list[FeedResult], cfg: dict, seen: Seen, now_ts: int, t
                 "collection": res.feed.collection,
                 "ts": ts,
                 "time": fmt_time(ts, off),
-                "category": clf.category(res.feed.group, e.title, e.summary, pinned=res.feed.category),
+                "category": cat,
+                "section": clf.section_of(cat),
                 "hot": bool(hot),
                 "len": e.text_len,
                 "abstract": clip(e.summary, 160),
@@ -84,6 +86,55 @@ def build_items(results: list[FeedResult], cfg: dict, seen: Seen, now_ts: int, t
             seen.add(iid, today)
             taken += 1
     return items
+
+
+def cap_sections(items: list[dict], cfg: dict, existing: list[dict] = ()) -> tuple[list[dict], dict[str, int]]:
+    """每个大类每天的收录上限（同一天重跑时，当天已收录的 existing 也计入）。返回 (保留的文章, 每个大类去掉的篇数)。
+
+    - 只有 max_items：按排序键（highlight → 内容较长 → 新）取前 max_items 篇。
+    - 有 per_category：每个分类先各取前 per_category 篇；合计不到 max_items 时，再从各分类剩下的文章里
+      按排序键补到 max_items。所以大类的总数是 max(max_items, 各分类保底之和)，分类多时可以超过 max_items。
+    - 都没有：不限。
+    去掉的文章已经记进 seen，不会在之后的运行里再出现。"""
+    long_chars = cfg["long_content_chars"]
+    first = (cfg.get("sections") or [{"id": ""}])[0]["id"]
+    cat_section = {c["id"]: c.get("section", first) for c in cfg.get("categories", [])}
+
+    def sec_of(it: dict) -> str:   # 旧数据没有 section 字段：按分类推
+        return it["section"] if it.get("section") is not None else cat_section.get(it.get("category"), first)
+
+    keep: set[int] = set()
+    dropped: dict[str, int] = {}
+    by_sec: dict[str, list[tuple[int, dict]]] = {}
+    for i, it in enumerate(items):
+        by_sec.setdefault(sec_of(it), []).append((i, it))
+    limits = {s["id"]: s for s in cfg.get("sections") or []}
+    for sid, group in by_sec.items():
+        s = limits.get(sid) or {}
+        max_items, per_cat = s.get("max_items"), s.get("per_category")
+        if not max_items and not per_cat:
+            keep.update(i for i, _ in group)
+            continue
+        old = [it for it in existing if sec_of(it) == sid]
+        ranked = sorted(group, key=lambda p: rank_key(p[1], long_chars))
+        picked: list[int] = []
+        if per_cat:
+            used: dict[str, int] = {}
+            for it in old:
+                used[it.get("category")] = used.get(it.get("category"), 0) + 1
+            for i, it in ranked:
+                c = it.get("category")
+                if used.get(c, 0) < per_cat:
+                    used[c] = used.get(c, 0) + 1
+                    picked.append(i)
+        room = (max_items or 0) - len(old) - len(picked)
+        if room > 0:
+            chosen = set(picked)
+            picked += [i for i, _ in ranked if i not in chosen][:room]
+        keep.update(picked)
+        if len(group) > len(picked):
+            dropped[sid] = len(group) - len(picked)
+    return [it for i, it in enumerate(items) if i in keep], dropped
 
 
 def run_daily(data_dir: Path, cfg: dict, getter: Getter = http_get, now=None) -> dict:
@@ -105,6 +156,9 @@ def run_daily(data_dir: Path, cfg: dict, getter: Getter = http_get, now=None) ->
     seen = Seen(data_dir / "state" / "seen.tsv")
     existing = (load_json(docs / "feed" / f"{today}.json", {}) or {}).get("items", [])
     items = build_items(results, cfg, seen, now_ts, today, existing)
+    items, dropped = cap_sections(items, cfg, existing)
+    if dropped:
+        print("[+] 超过大类上限去掉：" + json.dumps(dropped, ensure_ascii=False))
     items = enrich(items, cfg)
     stats = {"feeds": len(feeds), "ok": len(ok), "failed": len(failed), "new": len(items)}
     day_obj = write_day(docs, today, items, stats, cfg, updated)
@@ -127,6 +181,7 @@ def run_daily(data_dir: Path, cfg: dict, getter: Getter = http_get, now=None) ->
     for it in items:
         by_cat[it["category"]] = by_cat.get(it["category"], 0) + 1
     summary = {"date": today, "new": len(items), "day_total": day_obj["count"], "by_category": by_cat,
+               "capped": dropped,
                "removed_files": len(removed), "seen_pruned": pruned, "seconds": round(time.time() - t0)}
     print("[+] " + json.dumps(summary, ensure_ascii=False))
     return summary

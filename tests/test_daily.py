@@ -35,8 +35,11 @@ def test_first_run_writes_day_list_index_page_and_seen(env):
     assert day["count"] == 2
     assert day["stats"] == {"feeds": 3, "ok": 2, "failed": 1, "new": 2}
     assert [c["id"] for c in day["categories"]] == [
-        "vuln", "web", "redteam", "binary", "mobile", "threat", "cloud", "misc"]
-    assert day["categories"][0] == {"id": "vuln", "name": "漏洞与利用"}
+        "vuln", "web", "redteam", "binary", "mobile", "threat", "cloud", "misc", "personal", "feedly"]
+    assert day["categories"][0] == {"id": "vuln", "name": "漏洞与利用", "section": "security"}
+    # 大类：安全资讯（8 个分类）、个人资讯、feedly（各一个同名分类）
+    assert [(s["id"], s["name"], len(s["categories"])) for s in day["sections"]] == [
+        ("security", "安全资讯", 8), ("personal", "个人资讯", 1), ("feedly", "feedly", 1)]
 
     # 命中 highlight 的排在最前
     first = day["items"][0]
@@ -63,6 +66,7 @@ def test_first_run_writes_day_list_index_page_and_seen(env):
         "updated": "2026-12-28 07:41",
         "site": "https://kangqingfei.cn/keed",
         "repo": "kangqf/keed",
+        "sections": day["sections"],
         "categories": day["categories"],
         "days": [{"date": "2026-12-28", "count": 2}],
     }

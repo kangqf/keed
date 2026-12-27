@@ -255,13 +255,13 @@ def test_resend_unknown_date_fails_without_sending(run, capsys):
 def test_preview_without_date_uses_today(run, capsys):
     run(["preview"])  # NOW 是 2026-12-28，样本里有这一天
     out = capsys.readouterr().out
-    assert "keed 安全资讯 · 2026-12-28" in out
+    assert "keed 个人资讯 · 2026-12-28" in out
 
 
 def test_preview_without_date_falls_back_to_latest_day_when_today_missing(run, capsys):
     run(["preview"], now=datetime(2026, 12, 29, 8, 0, tzinfo=BJ))
     cap = capsys.readouterr()
-    assert "keed 安全资讯 · 2026-12-28" in cap.out
+    assert "keed 个人资讯 · 2026-12-28" in cap.out
     assert "2026-12-29" in cap.err
 
 

@@ -239,3 +239,11 @@ Implemented: main（01–10、13–19 完成，11–12 待人工验收）
 - 风险：GitHub 定时任务可能延迟 10~30 分钟（推送端的轮询和 12 点提醒可以兜住）；Cloudflare 或 Pages 的缓存可能让待读列表最多延迟约 10 分钟；上游阅读器只在 PW4 上做过真机验证；固件 5.16.2.1.1 是 LanguageBreak 支持的最高版本，联网前必须先屏蔽 OTA。
 - 需要用户在 GitHub 上完成的设置：仓库 Settings → Actions → General 中，允许 GitHub Actions 创建 PR（每周 OPML 更新的 PR 需要）。
 - 本仓库没有配置 issue tracker，因此 spec 按本地 markdown 的约定存放；需要的话可以改为发布成 GitHub issue。
+
+## 大类与源梳理（2026-12-27 追加）
+
+- 站点和推送改名为「keed 个人资讯」。`config/keed.yml` 的 `sections` 定义大类：安全资讯（上游 4 个合集 + SecurityExtra，8 个分类，关键词规则）、个人资讯（CustomRSS，手动添加）、feedly（Feedly 导出梳理后的 `config/rss/feedly.opml`）。加大类或 OPML 只改 keed.yml。
+- 每个大类每天的上限：`max_items`（默认按 highlight → 长内容 → 新 取前面的）；安全资讯另有 `per_category: 10`，两者取大——每类先取前 10，合计不到 50 再补到 50。实现见 `crawler/daily.py` 的 `cap_sections`。
+- 列表 JSON（feed/<日期>.json、index.json）新增 `sections`（id、name、categories），每个分类和文章多一个 `section` 字段；推送端和阅读器不依赖它们。
+- `feed+` 写入 CustomRSS（个人资讯）；不填分类归入个人资讯，填现有分类就固定到它，新分类建在个人资讯里。
+- 源梳理：`config/pruned_feeds.txt`（删除：日均 > 5 篇、抓取失败且找不到新地址、2 年没更新、数据不足）和 `config/feed_moves.txt`（失效后找到的新地址、重定向）在读取 OPML 时应用，上游副本不改；CustomRSS 不受删除清单影响。

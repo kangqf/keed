@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+<head><title>Feedly</title></head>
+<body>
+<!-- 从 Feedly 导出（2026-12-27），按源梳理规则去掉了失效、2 年以上没更新的源；换了地址的已改成新地址。分组沿用 Feedly 的。-->
+<outline text="archive" title="archive">
+  <outline type="rss" text="AddyOsmani.com" title="AddyOsmani.com" xmlUrl="http://feeds.feedburner.com/addyosmani" />
+  <outline type="rss" text="Blog中文翻译" title="Blog中文翻译" xmlUrl="http://feeds.feedburner.com/zhanbin" />
+</outline>
+<outline text="RSSHub" title="RSSHub">
+  <outline type="rss" text="BBTTBA - 磁力订阅" title="BBTTBA - 磁力订阅" xmlUrl="https://www.bbttba.com/update-rss.php?id=movies" />
+</outline>
+<outline text="good" title="good">
+  <outline type="rss" text="Tuan Tran" title="Tuan Tran" xmlUrl="https://ttuan.xyz/feed.xml" />
+  <outline type="rss" text="Dr. Mark Nan Tu 涂南博士" title="Dr. Mark Nan Tu 涂南博士" xmlUrl="http://drnantu.com/blog/feed" />
+  <outline type="rss" text="阮一峰的网络日志" title="阮一峰的网络日志" xmlUrl="http://feeds.feedburner.com/ruanyifeng" />
+  <outline type="rss" text="WOW! eBook" title="WOW! eBook" xmlUrl="http://feeds.feedburner.com/wowebook" />
+  <outline type="rss" text="tlanyan" title="tlanyan" xmlUrl="https://itlanyan.com/feed/" />
+  <outline type="rss" text="胡涂说" title="胡涂说" xmlUrl="https://hutusi.com/feed.xml" />
+  <outline type="rss" text="一面之猿网" title="一面之猿网" xmlUrl="http://www.chunel.cn/atom.xml" />
+  <outline type="rss" text="李乾坤的博客" title="李乾坤的博客" xmlUrl="http://qiankunli.github.io/feed.xml" />
+  <outline type="rss" text="一丁点儿的网络日志" title="一丁点儿的网络日志" xmlUrl="https://www.dingmos.com/index.php/feed/" />
+  <outline type="rss" text="jdhao's digital space" title="jdhao's digital space" xmlUrl="https://jdhao.github.io/index.xml" />
+  <outline type="rss" text="SaltTiger" title="SaltTiger" xmlUrl="https://salttiger.com/feed/" />
+  <outline type="rss" text="小土刀 5.0" title="小土刀 5.0" xmlUrl="https://wdxtub.com/feed.xml" />
+  <outline type="rss" text="TaterLi 个人博客" title="TaterLi 个人博客" xmlUrl="https://www.taterli.com/feed/" />
+</outline>
+<outline text="博客" title="博客">
+  <outline type="rss" text="滞销书" title="滞销书" xmlUrl="http://feeds.feedburner.com/calon/" />
+  <outline type="rss" text="衣服自己洗" title="衣服自己洗" xmlUrl="https://blog.5danyuan.com/?feed=rss2" />
+  <outline type="rss" text="Paul Irish" title="Paul Irish" xmlUrl="https://feeds.feedburner.com/paul-irish" />
+  <outline type="rss" text="谢益辉" title="谢益辉" xmlUrl="https://yihui.org/cn/index.xml" />
+  <outline type="rss" text="月光网站维护" title="月光网站维护" xmlUrl="http://feeds.feedburner.com/moon-weblog" />
+  <outline type="rss" text="PRIN BLOG" title="PRIN BLOG" xmlUrl="https://prinsss.github.io/atom.xml" />
+  <outline type="rss" text="冰蓝记录思考的地方" title="冰蓝记录思考的地方" xmlUrl="http://lanbing510.info/pages/atom.xml" />
+  <outline type="rss" text="搜索引擎优化排名" title="搜索引擎优化排名" xmlUrl="https://www.seozac.com/feed/" />
+  <outline type="rss" text="A List Apart: The Full Feed" title="A List Apart: The Full Feed" xmlUrl="https://alistapart.com/main/feed/" />
+  <outline type="rss" text="周曙光的日志" title="周曙光的日志" xmlUrl="https://www.zuola.com/weblog/feed" />
+</outline>
+</body>
+</opml>

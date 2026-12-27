@@ -16,6 +16,8 @@ class Feed:
     group: str        # OPML 里的分组名（没有分组为空）
     collection: str   # 来自哪个合集（config.sources[].name）
     category: str = ""  # OPML outline 的 keedCategory：固定分类（优先于分组映射和关键词规则）
+    section: str | None = None  # 所属大类（config sections[].id）；None 表示合集没写 section，算第一个大类
+    old_url: str = ""   # 被 config/feed_moves.txt 换过地址时，OPML 里原来的地址
 
 
 def parse_opml(text: str, collection: str) -> list[Feed]:
@@ -151,19 +153,59 @@ def custom_source(cfg: dict) -> dict:
     raise OpmlError(f"config/keed.yml 的 sources 里没有 name 为 {CUSTOM_COLLECTION} 的合集")
 
 
+# 源梳理（2026-12-27 起）：上游合集的 OPML 副本保持和上游一致（每周同步会覆盖），删除和换地址在读取时应用
+PRUNED_FEEDS_FILE = "config/pruned_feeds.txt"   # 删除的源：每行一个 feed 地址（规范化 URL 精确匹配），`#` 后写原因
+FEED_MOVES_FILE = "config/feed_moves.txt"       # 换地址：每行 `旧地址<TAB>新地址`，`#` 后写原因；合集和分组保持不变
+
+
+def read_pruned(root: Path) -> set[str]:
+    """删除清单里的规范化 URL。"""
+    return {normalize_url(e) for e, _ in read_blocked_lines(Path(root) / PRUNED_FEEDS_FILE)}
+
+
+def read_moves(root: Path) -> dict[str, str]:
+    """换地址：规范化的旧地址 → 新地址。格式不对的行忽略。"""
+    path = Path(root) / FEED_MOVES_FILE
+    out: dict[str, str] = {}
+    if not path.exists():
+        return out
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        if raw.lstrip().startswith("#"):
+            continue
+        parts = re.split(r"\s+#", raw, maxsplit=1)[0].split()   # 行尾注释以「空白 + #」开头，URL 里的 # 不算
+        if len(parts) == 2 and all(x.startswith(("http://", "https://")) for x in parts):
+            out.setdefault(normalize_url(parts[0]), parts[1])
+    return out
+
+
 def read_collection(root: Path, src: dict) -> list[Feed] | None:
     """读取一个合集的 OPML。文件不存在返回 None；解析失败时，上游合集打印原因后返回 None（跳过），
-    CustomRSS（机器维护，feed+ 命令写入）抛 OpmlError，让运行报错。"""
+    CustomRSS（机器维护，feed+ 命令写入）抛 OpmlError，让运行报错。
+
+    返回前应用源梳理：先按 feed_moves.txt 换地址，再去掉 pruned_feeds.txt 里的源（CustomRSS 不受删除清单影响，
+    手动加的源以 OPML 为准）；每个源带上合集所属的大类（src["section"]）。"""
     path = Path(root) / src["file"]
     if not path.exists():
         return None
     try:
-        return parse_opml(path.read_text(encoding="utf-8", errors="replace"), src["name"])
+        feeds = parse_opml(path.read_text(encoding="utf-8", errors="replace"), src["name"])
     except ET.ParseError as e:
         if src.get("name") == CUSTOM_COLLECTION:
             raise OpmlError(f"{src['file']} 解析失败：{e}（这个合集由 feed+ 命令维护，不能跳过；请修复文件后重跑）") from e
         print(f"[!] OPML 解析失败，跳过：{path}: {e}")
         return None
+    moves = read_moves(root)
+    pruned = read_pruned(root) if src.get("name") != CUSTOM_COLLECTION else set()
+    out = []
+    for f in feeds:
+        new = moves.get(normalize_url(f.url))
+        if new:
+            f.old_url, f.url = f.url, new
+        if pruned and (normalize_url(f.url) in pruned or (f.old_url and normalize_url(f.old_url) in pruned)):
+            continue
+        f.section = src.get("section")
+        out.append(f)
+    return out
 
 
 def load_feeds(cfg: dict) -> list[Feed]:

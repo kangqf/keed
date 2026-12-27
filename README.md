@@ -1,17 +1,18 @@
 # keed
 
-安全资讯聚合：GitHub Actions 抓取 RSS → GitHub Pages（https://kangqingfei.cn/keed/）→ 本地推送 SeaTalk 摘要 → 标记精读 → Kindle 阅读。
+个人资讯聚合：GitHub Actions 抓取 RSS → GitHub Pages（https://kangqingfei.cn/keed/）→ 本地推送 SeaTalk 摘要 → 标记精读 → Kindle 阅读。
 
 设计见 `.scratch/keed/spec.md`，任务拆分见 `.scratch/keed/issues/`。
 
 ## 目录
 
 - `crawler/`：抓取端（Python 3.10+）。入口 `python -m crawler daily --data <data 分支检出目录>`
-- `config/keed.yml`：订阅源、排除规则、分类映射、关键词、highlight 等全部配置
-- `config/rss/*.opml`：订阅源合集的本地副本（CustomRSS 是自己的源，最先加载；其余 4 个由每周工作流从上游更新）
+- `config/keed.yml`：大类（sections）、订阅源、排除规则、分类映射、关键词、highlight 等全部配置
+- `config/rss/*.opml`：订阅源合集，按大类组织（见下面「大类」）。上游的 4 个由每周工作流从上游更新，其余是自己的
+- `config/pruned_feeds.txt`、`config/feed_moves.txt`：源梳理的删除清单和换地址（旧地址 → 新地址），读取 OPML 时应用，上游副本不改
 - `.github/workflows/daily.yml`：每天北京时间 07:30 抓取（也可手动触发），结果提交到 `data` 分支
 - `config/blocked_feeds.txt`、`config/blocked_groups.txt`：屏蔽列表（由 `feed-:` / `group-:` issue 命令维护，也可手工编辑），加载时和 keed.yml 的 `exclude_feeds` / `exclude_groups` 合并
-- `config/categories_extra.txt`：`feed+:` 新建的分类（排在「综合」前面）；`config/feed_effects.json`：每个命令 issue 做过的改动（撤销时用），都是机器维护
+- `config/categories_extra.txt`：`feed+:` 新建的分类（属于大类「个人资讯」）；`config/feed_effects.json`：每个命令 issue 做过的改动（撤销时用），都是机器维护
 - `.github/workflows/feed.yml`：订阅源 issue 命令（见下面的「用 issue 管理订阅源」），改完配置提交到 `main`
 - `.github/workflows/refresh-opml.yml`：每周一北京时间 09:00 从上游更新 OPML，有变化就开（或更新）`bot/refresh-opml` 分支的 PR；上游源数量少于 10 个时视为异常并跳过
 - `tests/`：pytest。`tests/fixtures/site/` 是跨端 JSON 样本（站点索引 + 周六/周日/周一三天列表），推送端和阅读器的测试直接使用；由 `tests/test_fixtures_contract.py` 生成并校验，抓取端输出格式有意变化后用 `KEED_UPDATE_FIXTURES=1 python -m pytest tests/test_fixtures_contract.py` 重新生成
@@ -34,7 +35,22 @@
 ## 每日抓取的数据
 
 - `docs/health.json`、`docs/health.html`（首页「抓取健康」链接）：本次运行成功和失败的源数，以及抓取失败的源和原因（HTTP 状态码、超时、`返回的是 HTML 页面` 表示源已失效或被 WAF 拦截等），定期据此清理 `exclude_feeds`
-- 降噪规则（排除分组/源/关键词、单源每天 10 篇上限）、分组映射、关键词分类规则、highlight 词都在 `config/keed.yml`
+- 降噪规则（排除分组/源/关键词、单源每天 10 篇上限、每个大类的上限）、分组映射、关键词分类规则、highlight 词都在 `config/keed.yml`
+
+## 大类
+
+`config/keed.yml` 的 `sections` 是大类，顺序就是页面和推送的顺序。每个大类有自己的 OPML 合集和分类、自己的每日上限：
+
+| 大类 | 合集 | 分类 | 每天上限 |
+| --- | --- | --- | --- |
+| 安全资讯（`security`） | CyberSecurityRSS、Chinese-Security-RSS、awesome-security-feed、wechat2rss（上游），SecurityExtra（自己补充的安全源） | 漏洞与利用 … 综合 8 类，按分组映射和关键词规则分 | 每类最多 10 篇，总数 max(50, 各类保底之和)：先每类取前 10，合计不到 50 再按排序补到 50 |
+| 个人资讯（`personal`） | CustomRSS（手动添加，`feed+` 写入） | 个人资讯（`feed+` 新建的分类也在这里） | 50 篇 |
+| feedly（`feedly`） | Feedly（`config/rss/feedly.opml`，从 Feedly 导出后梳理过） | feedly | 50 篇 |
+
+- 超过上限时按 highlight → 内容较长 → 发布时间新 排序取前面的，去掉的文章不会再出现。
+- **加大类**：在 `sections` 里加一项（`id`、`name`、`max_items`，可选 `per_category`、`rules`、`categories`），`sources` 里列它的 OPML 文件；**给大类加 OPML**：把文件放进 `config/rss/`，在对应大类的 `sources` 里加一行。字段说明见 keed.yml 里的注释。
+- 所有大类的合集按顺序加载，规范化 URL 相同的源只保留第一次出现的那个。
+- **源梳理**（2026-12-27）：删除近 30 天日均超过 5 篇、抓取失败且找不到新地址、2 年以上没更新的源（`config/pruned_feeds.txt`，每行带原因）；旧地址失效但找到新地址、或者会重定向的源换成新地址（`config/feed_moves.txt`）。恢复某个源：删掉删除清单里那一行。CustomRSS 不受删除清单影响。
 
 ## 用 issue 管理订阅源
 
@@ -42,7 +58,7 @@
 
 | 标题 | 作用 |
 | --- | --- |
-| `feed+: <url> [分类]` | 添加订阅源。`<url>` 可以是 RSS/Atom 地址，也可以是网站首页（自动从 `<link rel="alternate" type="application/rss+xml\|atom+xml">` 发现，有多个时优先 RSS，再按出现顺序，其他候选列在回复里）。分类可选，填了就把这个源固定到该分类：可以写现有分类的 id（`vuln` `web` `redteam` `binary` `mobile` `threat` `cloud` `misc`）或名称（如 `Web 安全`，忽略空格和大小写）；都不是就**新建一个分类**，名称就是 URL 后面的整段文字（可以有空格），例如 `feed+: https://example.com/feed 供应链安全` |
+| `feed+: <url> [分类]` | 添加订阅源。`<url>` 可以是 RSS/Atom 地址，也可以是网站首页（自动从 `<link rel="alternate" type="application/rss+xml\|atom+xml">` 发现，有多个时优先 RSS，再按出现顺序，其他候选列在回复里）。源写进 CustomRSS，属于大类「个人资讯」；不填分类就归入「个人资讯」。分类可选，填了就把这个源固定到该分类（文章进那个分类所在的大类）：可以写现有分类的 id（`vuln` `web` `redteam` `binary` `mobile` `threat` `cloud` `misc`）或名称（如 `Web 安全`，忽略空格和大小写）；都不是就在「个人资讯」里**新建一个分类**，名称就是 URL 后面的整段文字（可以有空格），例如 `feed+: https://example.com/feed 供应链安全` |
 | `feed-: <url>` | 屏蔽一个订阅源（按规范化 URL 精确匹配，不是子串） |
 | `group-: <合集名>/<分组名>` | 屏蔽整个 OPML 分组，例如 `group-: CyberSecurityRSS/Dev`（合集名是 keed.yml 里 sources 的 name，大小写不限） |
 

@@ -2,15 +2,9 @@
 <opml version="2.0">
 <head><title>CustomRSS</title></head>
 <body>
-<!-- 自己的订阅源。格式：
+<!-- 手动添加的订阅源（大类「个人资讯」）：由 feed+ 命令写入，也可以手工编辑。格式：
 <outline title="博客名" text="博客名" type="rss" xmlUrl="https://example.com/feed.xml" htmlUrl="https://example.com" />
-最先加载：和其他合集重复的源以这里为准（不分组，按关键词分类）。下面几个是常看的综合源（票 01 用来打通链路，票 02 起作为自定义源保留）。
+可选 keedCategory="<分类 id>" 固定分类（只能是「个人资讯」大类里的分类）。不受 config/pruned_feeds.txt 影响。
 -->
-<outline title="先知社区" text="先知社区" type="rss" xmlUrl="https://xz.aliyun.com/feed" htmlUrl="https://xz.aliyun.com" />
-<outline title="Seebug Paper" text="Seebug Paper" type="rss" xmlUrl="https://paper.seebug.org/rss/" htmlUrl="https://paper.seebug.org" />
-<outline title="The Hacker News" text="The Hacker News" type="rss" xmlUrl="https://feeds.feedburner.com/TheHackersNews" htmlUrl="https://thehackernews.com" />
-<outline title="BleepingComputer" text="BleepingComputer" type="rss" xmlUrl="https://www.bleepingcomputer.com/feed/" htmlUrl="https://www.bleepingcomputer.com" />
-<outline title="Schneier on Security" text="Schneier on Security" type="rss" xmlUrl="https://www.schneier.com/feed/atom/" htmlUrl="https://www.schneier.com" />
-<outline title="SANS ISC" text="SANS ISC" type="rss" xmlUrl="https://isc.sans.edu/rssfeed_full.xml" htmlUrl="https://isc.sans.edu" />
 </body>
 </opml>

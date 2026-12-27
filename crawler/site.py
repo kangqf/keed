@@ -8,6 +8,21 @@ from pathlib import Path
 from urllib.parse import quote
 
 SCHEMA_VERSION = 1
+SITE_NAME = "keed 个人资讯"   # 首页、每日页面和推送标题（pusher/digest.py 里同名常量）
+
+
+def categories_meta(cfg: dict) -> list[dict]:
+    """站点 JSON 里的分类列表：id、名称、所属大类（按大类顺序）。"""
+    first = (cfg.get("sections") or [{"id": ""}])[0]["id"]
+    return [{"id": c["id"], "name": c["name"], "section": c.get("section", first)} for c in cfg["categories"]]
+
+
+def sections_meta(cfg: dict) -> list[dict]:
+    """站点 JSON 里的大类列表：id、名称、分类 id（包括 feed+ 新建的分类）。"""
+    cats = categories_meta(cfg)
+    secs = cfg.get("sections") or [{"id": "", "name": ""}]
+    return [{"id": s["id"], "name": s["name"], "categories": [c["id"] for c in cats if c["section"] == s["id"]]}
+            for s in secs]
 
 
 def rank_key(it: dict, long_chars: int):
@@ -86,7 +101,8 @@ def write_day(docs: Path, day: str, new_items: list[dict], stats: dict, cfg: dic
         "updated": updated,
         "count": len(merged),
         "stats": st,
-        "categories": [{"id": c["id"], "name": c["name"]} for c in cfg["categories"]],
+        "sections": sections_meta(cfg),
+        "categories": categories_meta(cfg),
         "items": merged,
     }
     dump_json(path, obj)
@@ -117,7 +133,8 @@ def write_index(docs: Path, cfg: dict, updated: str) -> dict:
         "updated": updated,
         "site": cfg.get("site_url", ""),
         "repo": cfg.get("repo", ""),
-        "categories": [{"id": c["id"], "name": c["name"]} for c in cfg["categories"]],
+        "sections": sections_meta(cfg),
+        "categories": categories_meta(cfg),
         "days": days,
     }
     dump_json(docs / "index.json", idx)
@@ -134,6 +151,7 @@ _CSS = """
 body{margin:0 auto;max-width:860px;padding:16px;font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC",sans-serif;color:var(--fg);background:var(--bg)}
 a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
 h1{font-size:22px;margin:8px 0 4px}h2{font-size:17px;margin:24px 0 6px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+h2.sec{font-size:19px;margin-top:32px;border-bottom:2px solid var(--fg)}h3{font-size:16px;margin:18px 0 6px}
 .sub{color:var(--sub);font-size:13px}ul{list-style:none;padding:0;margin:0}
 li{padding:6px 0;border-bottom:1px dashed var(--line)}li .m{color:var(--sub);font-size:12px}
 .mark{margin-left:6px;font-size:13px}.block{margin-left:6px;opacity:.6}nav a{margin-right:10px}
@@ -148,36 +166,57 @@ def html_page(title: str, body: str) -> str:
             f"<title>{html.escape(title)}</title><style>{_CSS}</style></head><body>{body}</body></html>")
 
 
+def _day_sections(day_obj: dict) -> list[dict]:
+    """列表数据里的大类；没有 sections 的旧数据当成一个没有名字的大类，包含全部分类。"""
+    secs = day_obj.get("sections")
+    if secs:
+        return secs
+    return [{"id": "", "name": "", "categories": [c["id"] for c in day_obj.get("categories", [])]}]
+
+
 def write_day_html(docs: Path, day_obj: dict, cfg: dict) -> None:
+    """每日页面：按大类分节（大类只有一个分类时不再列分类标题），大类内按分类、排序键排列。"""
     repo = cfg.get("repo", "")
     long_chars = cfg["long_content_chars"]
     groups: dict[str, list[dict]] = {}
     for it in day_obj["items"]:
         groups.setdefault(it.get("category", "misc"), []).append(it)
+    names = {c["id"]: c["name"] for c in day_obj["categories"]}
     parts = [
         f'<nav class="sub"><a href="../index.html">← 全部日期</a></nav>',
-        f"<h1>keed 安全资讯 · {day_obj['date']}</h1>",
+        f"<h1>{SITE_NAME} · {day_obj['date']}</h1>",
         f'<div class="sub">共 {day_obj["count"]} 篇 · 更新于 {html.escape(day_obj["updated"])}{TZ_NOTE} · '
         f"点 📖 标记精读（会打开 GitHub 新建 issue，提交即可）</div>",
     ]
-    for c in day_obj["categories"]:
-        items = sorted(groups.get(c["id"], []), key=lambda it: rank_key(it, long_chars))
-        if not items:
-            continue
-        parts.append(f'<h2 id="{c["id"]}">{html.escape(c["name"])} <span class="sub">({len(items)})</span></h2><ul>')
-        for it in items:
-            fire = "🔥 " if it.get("hot") else ""
-            meta = html.escape(" · ".join(x for x in (it.get("source", ""), it.get("time", "")) if x))
-            if it.get("feed"):
-                meta += (f'<a class="block" href="{html.escape(feed_block_url(repo, it["feed"]))}" target="_blank" '
-                         f'title="屏蔽这个源（打开 GitHub 新建 feed- issue）">🚫</a>')
-            parts.append(
-                f'<li>{fire}<a href="{html.escape(it["url"])}" target="_blank" rel="noopener">'
+
+    def item_li(it: dict) -> str:
+        fire = "🔥 " if it.get("hot") else ""
+        meta = html.escape(" · ".join(x for x in (it.get("source", ""), it.get("time", "")) if x))
+        if it.get("feed"):
+            meta += (f'<a class="block" href="{html.escape(feed_block_url(repo, it["feed"]))}" target="_blank" '
+                     f'title="屏蔽这个源（打开 GitHub 新建 feed- issue）">🚫</a>')
+        return (f'<li>{fire}<a href="{html.escape(it["url"])}" target="_blank" rel="noopener">'
                 f'{html.escape(it["title"])}</a>'
                 f'<a class="mark" href="{html.escape(mark_url(repo, it["id"], it["title"]))}" target="_blank" title="标记精读">📖</a>'
-                f'<div class="m">{meta}</div></li>'
-            )
-        parts.append("</ul>")
+                f'<div class="m">{meta}</div></li>')
+
+    for sec in _day_sections(day_obj):
+        cats = [(cid, sorted(groups.get(cid, []), key=lambda it: rank_key(it, long_chars))) for cid in sec["categories"]]
+        cats = [(cid, items) for cid, items in cats if items]
+        if not cats:
+            continue
+        total = sum(len(items) for _, items in cats)
+        single = len(sec["categories"]) == 1
+        if sec["name"]:
+            anchor = cats[0][0] if single else f"s-{sec['id']}"
+            parts.append(f'<h2 class="sec" id="{html.escape(anchor)}">{html.escape(sec["name"])} '
+                         f'<span class="sub">({total})</span></h2>')
+        for cid, items in cats:
+            if not (single and sec["name"]):
+                tag = "h3" if sec["name"] else "h2"
+                parts.append(f'<{tag} id="{html.escape(cid)}">{html.escape(names.get(cid, cid))} '
+                             f'<span class="sub">({len(items)})</span></{tag}>')
+            parts.append("<ul>" + "".join(item_li(it) for it in items) + "</ul>")
     path = docs / "day" / f"{day_obj['date']}.html"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(html_page(f"keed {day_obj['date']}", "".join(parts)), encoding="utf-8")
@@ -188,11 +227,11 @@ def _write_index_html(docs: Path, idx: dict) -> None:
         f'<li><a href="day/{d["date"]}.html">{d["date"]}</a> <span class="sub">{d["count"]} 篇</span></li>'
         for d in idx["days"]
     )
-    body = (f"<h1>keed 安全资讯</h1><div class=\"sub\">更新于 {html.escape(idx['updated'])}{TZ_NOTE} · "
+    body = (f"<h1>{SITE_NAME}</h1><div class=\"sub\">更新于 {html.escape(idx['updated'])}{TZ_NOTE} · "
             f'<a href="reading.html">精读</a> · <a href="sources.html">订阅源</a> · <a href="health.html">抓取健康</a> · '
             f'<a href="https://github.com/{idx["repo"]}">GitHub</a></div>'
             f"<ul>{rows}</ul>")
-    (docs / "index.html").write_text(html_page("keed 安全资讯", body), encoding="utf-8")
+    (docs / "index.html").write_text(html_page(SITE_NAME, body), encoding="utf-8")
 
 
 def write_health(docs: Path, health: dict, repo: str = "") -> None:

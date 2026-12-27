@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+<head><title>SecurityExtra</title></head>
+<body>
+<!-- 上游合集里没有、自己补充的安全源（大类「安全资讯」，按分组映射和关键词规则分类）。原来在 CustomRSS 里的
+先知社区、Seebug Paper、Schneier、SANS ISC 上游合集都有，已去掉；The Hacker News 日均约 8 篇，按梳理规则删除。 -->
+<outline title="BleepingComputer" text="BleepingComputer" type="rss" xmlUrl="https://www.bleepingcomputer.com/feed/" htmlUrl="https://www.bleepingcomputer.com" />
+</body>
+</opml>

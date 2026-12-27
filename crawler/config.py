@@ -48,17 +48,85 @@ def read_extra_categories(root: str | Path) -> list[ExtraCategory]:
     return [c for c in map(parse_extra_line, path.read_text(encoding="utf-8").splitlines()) if c]
 
 
-def merge_categories(base: list[dict], extras: list[ExtraCategory]) -> list[dict]:
-    """keed.yml 的 categories + 新建的分类（排在 misc 前面；没有 misc 就放最后；id 重复的忽略）。"""
+def merge_categories(base: list[dict], extras: list[ExtraCategory], section: str | None = None) -> list[dict]:
+    """keed.yml 的分类 + 新建的分类（id 重复的忽略）。新分类属于 section（CustomRSS 所在的大类）：
+    插在这个大类的「综合」(misc) 前面；这个大类没有 misc 就放在它的最后一个分类后面；
+    section 为空或找不到时按旧规则插在 misc 前面（没有 misc 就放最后）。"""
     out = [dict(c) for c in base]
     have = {c["id"] for c in out}
     add = []
     for e in extras:
         if e.id not in have:
             have.add(e.id)
-            add.append({"id": e.id, "name": e.name})
-    pos = next((i for i, c in enumerate(out) if c["id"] == "misc"), len(out))
+            c = {"id": e.id, "name": e.name}
+            if section:
+                c["section"] = section
+            add.append(c)
+    idx = [i for i, c in enumerate(out) if section and c.get("section") == section]
+    if idx:
+        misc = [i for i in idx if out[i]["id"] == "misc"]
+        pos = misc[0] if misc else idx[-1] + 1
+    else:
+        pos = next((i for i, c in enumerate(out) if c["id"] == "misc"), len(out))
     return out[:pos] + add + out[pos:]
+
+
+# ---------------------------------------------------------------- 大类（sections）
+#
+# keed.yml 的 sections 是「大类」：每个大类有自己的 OPML 合集（sources）和分类（categories），
+# 每天的收录上限见 daily.cap_sections（max_items 和 per_category）。加大类或给大类加 OPML 只改 keed.yml。加载后展开成：
+#   cfg["sections"]   [{id, name, max_items, per_category, rules, categories: [分类 id], sources: [合集名]}]，按配置顺序
+#   cfg["sources"]    全部合集（按大类顺序），每项多一个 section 字段
+#   cfg["categories"] 全部分类（按大类顺序），每项多一个 section 字段
+# 大类没写 categories 时只有一个分类，id、名称和大类相同。rules: true 的大类用 group_map 和 keyword_rules 分类，
+# 都不中落到这个大类的 misc（没有 misc 就是最后一个分类）；其他大类的文章都进它的第一个分类（除非源固定了分类）。
+# 没有 sections 的旧配置当成一个大类（id 为空，用顶层的 sources / categories，rules 打开，不限篇数）。
+
+def _expand_sections(cfg: dict) -> None:
+    raw = cfg.get("sections")
+    if not raw:
+        cats = cfg.get("categories") or [{"id": "misc", "name": "综合"}]
+        raw = [{"id": "", "name": "", "rules": True, "categories": cats, "sources": cfg.get("sources", [])}]
+    sections, sources, categories = [], [], []
+    seen_cat: set[str] = set()
+    for s in raw:
+        sid = str(s.get("id", ""))
+        cats = s.get("categories") or [{"id": sid, "name": s.get("name", sid)}]
+        cat_ids = []
+        for c in cats:
+            if c["id"] in seen_cat:
+                raise ValueError(f"keed.yml：分类 id {c['id']!r} 在多个大类里重复")
+            seen_cat.add(c["id"])
+            categories.append({"id": c["id"], "name": c["name"], "section": sid})
+            cat_ids.append(c["id"])
+        srcs = [{**src, "section": sid} for src in s.get("sources", [])]
+        sources += srcs
+        max_items, per_cat = s.get("max_items"), s.get("per_category")
+        sections.append({"id": sid, "name": s.get("name", sid), "max_items": int(max_items) if max_items else None,
+                         "per_category": int(per_cat) if per_cat else None,
+                         "rules": bool(s.get("rules", False)), "categories": cat_ids,
+                         "sources": [x["name"] for x in srcs]})
+    cfg["sections"], cfg["sources"], cfg["categories"] = sections, sources, categories
+
+
+def custom_section(cfg: dict) -> str | None:
+    """CustomRSS（feed+ 写入的合集）所在的大类：以 keed.yml 的 sections 为准，sections 里没有再看 cfg["sources"]
+    （没写 section 的源属于第一个大类）。都找不到返回 None。"""
+    for sec in cfg.get("sections") or []:
+        if "CustomRSS" in sec.get("sources", []):
+            return sec["id"]
+    for src in cfg.get("sources", []):
+        if src.get("name") == "CustomRSS":
+            return source_section(cfg, src)
+    return None
+
+
+def source_section(cfg: dict, src: dict) -> str:
+    """合集所属的大类 id。没写 section（测试里直接替换 cfg["sources"] 的情况）属于第一个大类。"""
+    if src.get("section") is not None:
+        return src["section"]
+    secs = cfg.get("sections") or []
+    return secs[0]["id"] if secs else ""
 
 
 def load_config(path: str | Path | None = None, root: str | Path | None = None) -> dict:
@@ -88,10 +156,11 @@ def load_config(path: str | Path | None = None, root: str | Path | None = None) 
     cfg.setdefault("highlight", [])
     cfg.setdefault("long_content_chars", 300)
     cfg.setdefault("categories", [{"id": "misc", "name": "综合"}])
+    _expand_sections(cfg)
     cfg.setdefault("group_map", {})
     cfg.setdefault("keyword_rules", [])
     root = Path(root) if root else ROOT
     cfg["_root"] = str(root)
     cfg["_yml_categories"] = [dict(c) for c in cfg["categories"]]
-    cfg["categories"] = merge_categories(cfg["_yml_categories"], read_extra_categories(root))
+    cfg["categories"] = merge_categories(cfg["_yml_categories"], read_extra_categories(root), custom_section(cfg))
     return cfg

@@ -18,25 +18,6 @@ retention:
   feed_days: 30          # docs/feed、docs/day 保留天数
   seen_days: 90          # state/seen.tsv 保留天数
 
-# 订阅源：file 为仓库内 OPML；url 为上游地址（refresh-opml 工作流用来更新本地副本）
-# 按顺序加载，规范化 URL 相同的源只保留第一次出现的那个（collection/group 以它为准）
-# 可选 enabled: false 临时停用某个合集
-sources:
-  - name: CustomRSS
-    file: config/rss/CustomRSS.opml
-  - name: CyberSecurityRSS
-    file: config/rss/CyberSecurityRSS.opml
-    url: https://raw.githubusercontent.com/zer0yu/CyberSecurityRSS/master/CyberSecurityRSS.opml
-  - name: Chinese-Security-RSS
-    file: config/rss/Chinese-Security-RSS.opml
-    url: https://raw.githubusercontent.com/zhengjim/Chinese-Security-RSS/master/Chinese-Security-RSS.opml
-  - name: awesome-security-feed
-    file: config/rss/awesome-security-feed.opml
-    url: https://raw.githubusercontent.com/mrtouch93/awesome-security-feed/main/security_feeds.opml
-  - name: wechat2rss
-    file: config/rss/wechat2rss-sec.opml
-    url: https://wechat2rss.xlab.app/opml/sec.opml
-
 exclude_groups: [Italiano, reddit]   # 按 OPML 分组排除
 exclude_feeds: []                    # 按 feed URL（子串）排除
 
@@ -51,16 +32,63 @@ highlight: [0day, 0-day, zero-day, RCE, 在野, in the wild, 远程代码执行,
 
 long_content_chars: 300   # RSS 自带摘要/正文超过这个长度视为"正经文章"，排序加权
 
-categories:               # 顺序即推送顺序
-  - {id: vuln,    name: 漏洞与利用}
-  - {id: web,     name: Web 安全}
-  - {id: redteam, name: 红队与渗透}
-  - {id: binary,  name: 二进制与逆向}
-  - {id: mobile,  name: 移动与 IoT}
-  - {id: threat,  name: 威胁情报与恶意软件}
-  - {id: cloud,   name: 云与 AI 安全}
-  - {id: misc,    name: 综合}
+# 大类：顺序即页面和推送的顺序。每个大类有自己的订阅源合集（OPML）和分类，以后加大类或加 OPML 只改这里。
+#   id / name      大类 id（英文，不能和分类 id 重复）和显示名
+#   max_items      每天最多收录多少篇（同一天重跑时已收录的也算），按 highlight → 内容较长 → 新 排序取前面的
+#   per_category   每个分类最多收录多少篇。和 max_items 一起用时取两者的最大值：每个分类先各取前 per_category 篇，
+#                  合计不到 max_items 再从剩下的文章里补到 max_items；分类多时总数可以超过 max_items
+#   rules          true：用下面的 group_map 和 keyword_rules 在本大类的分类里分类，都不中进本大类的 misc
+#   categories     本大类的分类（顺序即推送顺序）。不写就只有一个分类，id 和名称同大类
+#   sources        本大类的 OPML 合集：file 为仓库内 OPML；url 为上游地址（refresh-opml 工作流每周用它更新本地副本）；
+#                  可选 enabled: false 临时停用。所有大类的合集按顺序加载，规范化 URL 相同的源只保留第一次出现的那个
+# 源梳理：config/pruned_feeds.txt 是删除的源，config/feed_moves.txt 是换了地址的源（旧地址 → 新地址），
+# 都在读取 OPML 时应用，上游合集的副本保持和上游一致。CustomRSS 是手动添加的源（feed+ 命令写入），不受删除清单影响。
+sections:
+  - id: security
+    name: 安全资讯
+    max_items: 50
+    per_category: 10
+    rules: true
+    categories:
+      - {id: vuln,    name: 漏洞与利用}
+      - {id: web,     name: Web 安全}
+      - {id: redteam, name: 红队与渗透}
+      - {id: binary,  name: 二进制与逆向}
+      - {id: mobile,  name: 移动与 IoT}
+      - {id: threat,  name: 威胁情报与恶意软件}
+      - {id: cloud,   name: 云与 AI 安全}
+      - {id: misc,    name: 综合}
+    sources:
+      - name: CyberSecurityRSS
+        file: config/rss/CyberSecurityRSS.opml
+        url: https://raw.githubusercontent.com/zer0yu/CyberSecurityRSS/master/CyberSecurityRSS.opml
+      - name: Chinese-Security-RSS
+        file: config/rss/Chinese-Security-RSS.opml
+        url: https://raw.githubusercontent.com/zhengjim/Chinese-Security-RSS/master/Chinese-Security-RSS.opml
+      - name: awesome-security-feed
+        file: config/rss/awesome-security-feed.opml
+        url: https://raw.githubusercontent.com/mrtouch93/awesome-security-feed/main/security_feeds.opml
+      - name: wechat2rss
+        file: config/rss/wechat2rss-sec.opml
+        url: https://wechat2rss.xlab.app/opml/sec.opml
+      - name: SecurityExtra          # 上游合集里没有、自己补充的安全源
+        file: config/rss/SecurityExtra.opml
 
+  - id: personal
+    name: 个人资讯
+    max_items: 50
+    sources:
+      - name: CustomRSS              # 手动添加的源（feed+ 命令写入；feed+ 新建的分类也属于这个大类）
+        file: config/rss/CustomRSS.opml
+
+  - id: feedly
+    name: feedly
+    max_items: 50
+    sources:
+      - name: Feedly                 # 从 Feedly 导出的订阅（2026-12-27 梳理后保留的）
+        file: config/rss/feedly.opml
+
+# 以下两层规则只用于 rules: true 的大类（安全资讯）
 # 第一层：OPML 分组 → 分类；未列出或值为 auto 的分组走关键词规则
 group_map:
   WebSecurity: web

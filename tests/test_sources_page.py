@@ -146,7 +146,7 @@ def test_sources_json_lists_every_feed_with_counts_status_and_block_state(source
     # 规范化 URL 相同的只列一次（以先出现的合集为准），被屏蔽的也列出来
     assert [f["url"] for f in src["feeds"]] == [FEED_A, FEED_P, FEED_BLK, FEED_M1, FEED_M2, FEED_IT, FEED_X]
 
-    assert by_url[FEED_A] == {"url": FEED_A, "title": "Blog A", "collection": "CustomRSS", "group": "",
+    assert by_url[FEED_A] == {"url": FEED_A, "title": "Blog A", "section": "security", "collection": "CustomRSS", "group": "",
                               "pin": "vuln", "week": 8, "read": 2, "status": "ok", "blocked": None}
     assert "pin" not in by_url[FEED_P]
     assert "404" in by_url[FEED_P]["status"]   # 失败原因原样带出
@@ -242,7 +242,7 @@ def test_sources_page_is_static_with_add_form_on_top_and_text_without_js(sources
     _, data = sources_env
     page = (data / "docs" / "sources.html").read_text(encoding="utf-8")
     assert page.index('id="add"') < page.index('id="list"')           # 添加表单在页首
-    assert '<option value="">自动分类</option>' in page
+    assert '<option value="">自动分类（个人资讯）</option>' in page
     assert '<option value="cloud">云与 AI 安全</option>' in page       # 8 类都在下拉框里
     assert "<noscript>" in page and "sources.json" in page             # 没有 JS 时有说明
 
@@ -357,11 +357,13 @@ def extra_cat_env(env):
 def test_category_list_in_sources_json_and_dropdown_includes_new_categories(extra_cat_env):
     _, data = extra_cat_env
     src = read_json(data / "docs" / "sources.json")
-    assert [c["id"] for c in src["categories"]][-2:] == ["c-30caea", "misc"]
+    assert [c["id"] for c in src["categories"]][-3:] == ["personal", "c-30caea", "feedly"]
     page = (data / "docs" / "sources.html").read_text(encoding="utf-8")
     opts = re.findall(r'<option value="([^"]*)">([^<]*)</option>', page.split('id="addcat"')[1].split("</select>")[0])
-    assert opts[0] == ("", "自动分类") and ("c-30caea", "供应链安全") in opts
-    assert opts.index(("c-30caea", "供应链安全")) < opts.index(("misc", "综合"))
+    assert opts[0] == ("", "自动分类（个人资讯）") and ("c-30caea", "供应链安全") in opts
+    # 下拉框按大类分组：新分类在「个人资讯」组里
+    personal = page.split('<optgroup label="个人资讯">')[1].split("</optgroup>")[0]
+    assert 'value="c-30caea"' in personal and 'value="misc"' not in personal
     assert opts[-1][1] == "新分类…"
 
 

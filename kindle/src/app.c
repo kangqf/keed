@@ -1766,7 +1766,7 @@ static void keed_count_text(int n, char *buf, size_t cap) {
 /* keed: 票 16 起副标题是「待读 N · 已读 M」（篇数来自同步结果或启动时读的缓存，不联网） */
 void app_keed_card_sub(const App *a, char *buf, size_t cap) {
     if (a->keed_counts[KEED_TAB_TODO] < 0 && a->keed_counts[KEED_TAB_DONE] < 0) {
-        snprintf(buf, cap, "安全资讯精读 · 点按同步待读列表");
+        snprintf(buf, cap, "个人资讯精读 · 点按同步待读列表");
         return;
     }
     char t[16], d[16];

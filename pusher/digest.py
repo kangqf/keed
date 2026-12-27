@@ -13,6 +13,7 @@ from .ranking import rank_key
 MAX_BYTES = 4000      # 每条消息的字节上限（UTF-8）；SeaTalk 单条上限约 4096，留一点余量
 MAX_MESSAGES = 3
 TITLE_MAX = 120       # 标题最多显示的字符数
+SITE_NAME = "keed 个人资讯"   # 摘要标题（抓取端 crawler/site.py 里同名常量）
 SOURCE_MAX = 30
 
 
@@ -141,7 +142,7 @@ def build_messages(days: list[dict], cfg, *, max_bytes: int = MAX_BYTES,
     total, cats = _merge(days)
 
     def blocks_for(n: int) -> list[list[str]]:
-        head = [r.title(f"keed 安全资讯 · {label}"), f"共 {total} 篇，每类显示前 {n} 篇",
+        head = [r.title(f"{SITE_NAME} · {label}"), f"共 {total} 篇，每类显示前 {n} 篇",
                 *_full_list([(d, f"{site}/day/{d}.html") for d in dates])]
         if not cats:
             head.append("（没有文章）")
