@@ -1,5 +1,5 @@
 Status: ready-for-agent
-Implemented: main（01–10、13–14 完成，11–12 待人工验收）
+Implemented: main（01–10、13–14 完成，11–12 待人工验收，15–16 进行中）
 
 # keed：安全资讯聚合 → SeaTalk 摘要 → Kindle 精读
 
@@ -183,6 +183,7 @@ Implemented: main（01–10、13–14 完成，11–12 待人工验收）
 
 - 实施顺序：M1 抓取端和 Pages → M2 推送端 → M3 精读流程 → M4 阅读器。M1 和 M2 完成后就能每天收到摘要。
 - 2026-12-27 新增：精读保留图片（灰度 PNG，每篇最多 20 张，永久保留），拆成票 13（抓取端）和 14（Kindle 端）。
+- 2026-12-27 新增：已读回看（done.json 加 Kindle 待读/已读标签，已读缓存保留最新 50 篇），拆成票 15（数据端）和 16（Kindle 端）。
 - 已拆成 12 张票，放在本目录的 issues 子目录下，编号就是依赖顺序。可以马上开始的是 01 和 08；01 完成后，02 和 06 可以并行。
 - 已核实的事实：wechat2rss 的旧 OPML 地址（ttttmr 仓库）已经 404，改用 xlab.app 的地址；各合集的源数量分别是 1240、507、283、326；CyberSecurityRSS 的 Misc 组有 401 个源，Chinese-Security-RSS 和公众号合集都没有可用的分组；kangqingfei.cn 是 GitHub 用户站点 kangqf.github.io，前面套了 Cloudflare 代理。
 - 尚未核实：SeaTalk 系统账号的 `format: 1` 是否会按 markdown 显示，成功时的返回码具体是多少。M2 时向真实群发一条测试消息确认。
