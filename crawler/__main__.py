@@ -47,15 +47,16 @@ def main(argv=None) -> int:
         from .opml_refresh import refresh
         return refresh(cfg, args.summary)
     if args.cmd == "mark":
-        from .reading import GitRepo, handle_issue
-        repo = GitRepo(Path(args.data)) if args.push else None
+        from .reading import DataRepo, handle_issue
+        repo = DataRepo(Path(args.data)) if args.push else None
         return handle_issue(Path(args.data), cfg, args.issue, repo=repo)
     if args.cmd == "reading":
-        from .reading import GitHubClient, GitRepo, publish, rebuild_reading
+        from .gh import GitHubClient
+        from .reading import DataRepo, publish, rebuild_reading
         gh = GitHubClient.from_env(cfg["repo"])
         rebuild_reading(Path(args.data), cfg, gh=gh)
         if args.push:
-            publish(Path(args.data), cfg, gh, GitRepo(Path(args.data)), "data: 重建待读和已读列表")
+            publish(Path(args.data), cfg, gh, DataRepo(Path(args.data)), "data: 重建待读和已读列表")
         return 0
     if args.cmd == "feed":
         from .feedcmd import MainRepo, handle_feed_issue

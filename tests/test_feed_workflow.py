@@ -65,3 +65,18 @@ def test_feed_commits_as_actions_bot_and_pushes_via_python_retry_loop():
     assert not any("git push" in r or "git commit" in r for r in runs)
     checkout = [s for s in steps() if s.get("uses", "").startswith("actions/checkout")]
     assert checkout[0]["with"]["ref"] == "main"
+
+
+def _if_prefixes(name: str) -> set[str]:
+    import re
+
+    job = next(iter(load(name)["jobs"].values()))
+    return set(re.findall(r"startsWith\(github\.event\.issue\.title, '([^']+)'\)", job["if"]))
+
+
+def test_workflow_if_prefixes_match_the_single_python_definition():
+    """命令前缀只在 crawler/site.py 定义一次；工作流 if 条件里的 startsWith 必须和它一致。"""
+    from crawler.site import FEED_PREFIXES, READ_PREFIX
+
+    assert _if_prefixes("feed.yml") == set(FEED_PREFIXES)
+    assert _if_prefixes("reading.yml") == {READ_PREFIX}

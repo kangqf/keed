@@ -25,24 +25,15 @@ from typing import Callable
 
 from .classify import Classifier
 from .fetch import Getter, http_get, looks_like_html, parse_feed
-from .reading import GitHubClient
+from .gh import GitHubClient, GitRepo, is_owner_command, publish_with_retry
 from .sources import BLOCKED_FEEDS_FILE, BLOCKED_GROUPS_FILE, parse_block_line, parse_opml, read_blocked_lines
-from .site import load_json
+from .site import FEED_PREFIXES, load_json
 from .util import clip, normalize_url, now_local
 
-PREFIXES = ("feed+:", "feed-:", "group-:")
-_CMD_RE = re.compile(r"^\s*(feed\+|feed-|group-)\s*:\s*(.*?)\s*$", re.I | re.S)
+_CMD_RE = re.compile(r"^\s*(" + "|".join(re.escape(p[:-1]) for p in FEED_PREFIXES) + r")\s*:\s*(.*?)\s*$",
+                     re.I | re.S)
 PREVIEW_N = 5
 STATS_DAYS = 7
-
-
-# ---------------------------------------------------------------- GitHub 客户端
-
-class FeedGitHubClient(GitHubClient):
-    """精读的 GitHub 客户端 + 关闭 issue。"""
-
-    def close_issue(self, number: int) -> None:
-        self._req("PATCH", f"/issues/{number}", json={"state": "closed", "state_reason": "completed"})
 
 
 # ---------------------------------------------------------------- 命令解析
@@ -56,10 +47,7 @@ class Command:
 
 
 def is_feed_issue(issue: dict, owner: str) -> bool:
-    login = ((issue.get("user") or {}).get("login") or "")
-    title = (issue.get("title") or "").lstrip().lower()
-    return (bool(owner) and login == owner and "pull_request" not in issue
-            and any(title.startswith(p) for p in PREFIXES))
+    return is_owner_command(issue, owner, FEED_PREFIXES, ignore_case=True)
 
 
 def _strip_url(s: str) -> str:
@@ -90,7 +78,7 @@ def parse_command(title: str) -> Command | None:
 def handle_feed_issue(root: Path | None, cfg: dict, number: int, gh=None, getter: Getter = http_get,
                       data_dir: Path | None = None, action: str = "opened", now=None, repo=None) -> int:
     root = Path(root or cfg["_root"])
-    gh = gh or FeedGitHubClient.from_env(cfg["repo"])
+    gh = gh or GitHubClient.from_env(cfg["repo"])
     now = now or now_local(cfg["timezone_offset"])
     iss = gh.get_issue(number)
     if not is_feed_issue(iss, cfg.get("owner", "")):
@@ -622,66 +610,24 @@ def undo(ctx: Ctx) -> Result:
 
 # ---------------------------------------------------------------- 提交到 main
 
-PUBLISH_ATTEMPTS = 5
 CHANGED_PATHS = ("config/rss/CustomRSS.opml", BLOCKED_FEEDS_FILE, BLOCKED_GROUPS_FILE)
 
 
-def commit_change(root: Path, change: Change, repo=None, attempts: int = PUBLISH_ATTEMPTS) -> Result:
-    """应用命令。repo（MainRepo 或同接口的对象）不为空时提交并推送 main：每次尝试都
+def commit_change(root: Path, change: Change, repo=None) -> Result:
+    """应用命令。repo（MainRepo 或同接口的对象）不为空时提交并推送 main（gh.publish_with_retry）：每次尝试都
     拉取最新 main → 在它上面重新应用（重新检查是否已订阅 / 已屏蔽）→ 提交 → 推送；被拒绝就重来。"""
     if repo is None:
         return change.apply()
-    for attempt in range(1, attempts + 1):
-        repo.sync()
+
+    def step():
         res = change.apply()
-        if not res.message:
-            return res
-        repo.commit(res.message, CHANGED_PATHS)
-        if repo.push():
-            print(f"[+] 已推送 main（第 {attempt} 次尝试）：{res.message}")
-            return res
-        print(f"[!] 推送 main 被拒绝（远端有新提交），第 {attempt} 次，稍后重试")
-        if attempt < attempts:
-            repo.wait(attempt)
-    raise RuntimeError(f"推送 main 失败：重试 {attempts} 次后远端仍在变化")
+        return res.message, res
+
+    return publish_with_retry(repo, step)
 
 
-class MainRepo:
-    """main 检出目录（工作流的仓库根）的 git 操作。推送凭据来自 actions/checkout 写入的配置。"""
+class MainRepo(GitRepo):
+    """main 检出目录（工作流的仓库根）：拉取后直接对齐远端，只提交命令会改的文件（工作区里还检出了 data 分支）。"""
 
     def __init__(self, path: Path, remote: str = "origin", branch: str = "main"):
-        self.path, self.remote, self.branch = Path(path), remote, branch
-
-    def _git(self, *args: str, check: bool = True):
-        import subprocess
-
-        r = subprocess.run(["git", *args], cwd=self.path, capture_output=True, text=True)
-        if check and r.returncode != 0:
-            raise RuntimeError(f"git {' '.join(args)} 失败：{r.stderr.strip()[:500]}")
-        return r
-
-    def sync(self) -> None:
-        """拉取远端最新 main，把本地分支对齐过去（丢掉上一次尝试的本地提交，随后重新应用命令）。
-        只动已跟踪的文件；data/ 等未跟踪目录不受影响。"""
-        upstream = f"{self.remote}/{self.branch}"
-        self._git("fetch", "-q", self.remote, f"+refs/heads/{self.branch}:refs/remotes/{upstream}")
-        self._git("reset", "-q", "--hard", upstream)
-
-    def commit(self, message: str, paths) -> None:
-        present = [p for p in paths if (self.path / p).exists()
-                   or self._git("ls-files", "--error-unmatch", p, check=False).returncode == 0]
-        self._git("add", "-A", "--", *present)   # 只加命令会改的文件（工作区里还检出了 data 分支）
-        if self._git("diff", "--cached", "--quiet", check=False).returncode != 0:
-            self._git("commit", "-q", "-m", message)
-
-    def push(self) -> bool:
-        r = self._git("push", "-q", self.remote, f"HEAD:refs/heads/{self.branch}", check=False)
-        if r.returncode != 0:
-            print(f"[!] git push：{r.stderr.strip()[:300]}")
-        return r.returncode == 0
-
-    def wait(self, attempt: int) -> None:
-        import random
-        import time
-
-        time.sleep(attempt * 3 + random.uniform(0, 2))
+        super().__init__(path, branch, remote, rebase=False, paths=CHANGED_PATHS)
