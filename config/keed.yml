@@ -37,6 +37,7 @@ long_content_chars: 300   # RSS 自带摘要/正文超过这个长度视为"正�
 #   max_items      每天最多收录多少篇（同一天重跑时已收录的也算），按 highlight → 内容较长 → 新 排序取前面的
 #   per_category   每个分类最多收录多少篇。和 max_items 一起用时取两者的最大值：每个分类先各取前 per_category 篇，
 #                  合计不到 max_items 再从剩下的文章里补到 max_items；分类多时总数可以超过 max_items
+#   priority       加载优先级（默认 0，大的先加载）。同一个源出现在多个大类时归先加载的大类，只影响加载顺序
 #   rules          true：用下面的 group_map 和 keyword_rules 在本大类的分类里分类，都不中进本大类的 misc
 #   categories     本大类的分类（顺序即推送顺序）。不写就只有一个分类，id 和名称同大类
 #   sources        本大类的 OPML 合集：file 为仓库内 OPML；url 为上游地址（refresh-opml 工作流每周用它更新本地副本）；
@@ -74,6 +75,19 @@ sections:
       - name: SecurityExtra          # 上游合集里没有、自己补充的安全源
         file: config/rss/SecurityExtra.opml
 
+  - id: llm
+    name: 大模型与 Agent
+    max_items: 50
+    priority: 1                      # 先于安全资讯加载：上游安全合集里也有的 OpenAI、DeepMind 等 6 个源归到这里
+    categories:                      # 每个源在 LLM.opml 里用 keedCategory 固定小类
+      - {id: vendor, name: 厂商动态}
+      - {id: agent,  name: Agent 工程}
+      - {id: people, name: 个人博客}
+      - {id: zh,     name: 中文}
+    sources:
+      - name: LLM
+        file: config/rss/LLM.opml
+
   - id: personal
     name: 个人资讯
     max_items: 50
@@ -95,6 +109,7 @@ sections:
 # 大类和分类都可以写 id 或名称。不在白名单里的文章照常收录、在网页上能看到，只是不推送。不写 push = 全部推送。
 push:
   - security          # 安全资讯：全部 8 个分类
+  - llm               # 大模型与 Agent：全部 4 个分类
   - personal          # 个人资讯：包括 feed+ 新建的分类
   - feedly/feedly     # feedly：只推默认分类，不推「影视书籍」
 

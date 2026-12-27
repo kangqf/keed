@@ -360,13 +360,14 @@ def test_too_long_digest_reduces_items_per_category_to_fit_three_messages(run, f
 
 
 def test_moderate_digest_splits_into_messages_before_reducing_items(run):
-    msgs = resend_day(run, big_day(10, 30))
+    cats = CATS[:10]   # 10 类 × 10 篇：3 条消息正好放得下每类 5 篇
+    msgs = resend_day(run, big_day(10, 30, cats))
     assert_budget(msgs)
     assert len(msgs) >= 2
-    assert set(shown_per_category(msgs).values()) == {5}
+    assert set(shown_per_category(msgs, cats).values()) == {5}
     assert "每类显示前 5 篇" in msgs[0]
     # 分类块不跨消息：每个分类的标题和它的 5 篇在同一条里
-    for ci, c in enumerate(CATS):
+    for ci, c in enumerate(cats):
         holder = [m for m in msgs if f"{c['name']}**（10）" in m]
         assert len(holder) == 1
         assert all(f"T{ci * 100 + j:04d}" in holder[0] for j in range(5))

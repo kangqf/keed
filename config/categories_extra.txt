@@ -1,3 +1,3 @@
 # feed+ 命令新建的分类：由 crawler/feedcmd.py 维护（票 19），也可以手工编辑。
-# 每行 `id<TAB>名称  # #<issue 编号>`；加载配置时按文件顺序追加到 keed.yml 的 categories 里、排在「综合」(misc) 前面。
+# 每行 `id<TAB>名称  # #<issue 编号>`；加载配置时按文件顺序放进 CustomRSS 所在的大类（个人资讯）。
 # 新分类只靠订阅源的 keedCategory 收文章，没有关键词规则。撤销：重新打开新建它的 feed+ issue（没有别的源固定到它时一并删除）。

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+<head><title>LLM</title></head>
+<body>
+<!-- 大类「大模型与 Agent」（2026-12-27 按源梳理规则筛过：能抓到、2 年内有更新、日均不超过 5 篇）。
+分组和 keedCategory 一一对应：厂商动态 vendor / Agent 工程 agent / 个人博客 people / 中文 zh。
+OpenAI、DeepMind、Hugging Face、Simon Willison、Lilian Weng、Sebastian Raschka 上游安全合集里也有，
+这个大类 priority 更高、先加载，所以归到这里。「社区代抓」「free-llm-intel 代抓」的源是第三方抓取官网生成的，官网改版时可能暂时断更。-->
+<outline text="厂商动态" title="厂商动态">
+  <outline type="rss" text="OpenAI News" title="OpenAI News" keedCategory="vendor" xmlUrl="https://openai.com/news/rss.xml" htmlUrl="https://openai.com/news/" />
+  <outline type="rss" text="Google DeepMind Blog" title="Google DeepMind Blog" keedCategory="vendor" xmlUrl="https://deepmind.google/blog/rss.xml" htmlUrl="https://deepmind.google/discover/blog/" />
+  <outline type="rss" text="Google Research Blog" title="Google Research Blog" keedCategory="vendor" xmlUrl="https://research.google/blog/rss/" htmlUrl="https://research.google/blog/" />
+  <outline type="rss" text="Hugging Face Blog" title="Hugging Face Blog" keedCategory="vendor" xmlUrl="https://huggingface.co/blog/feed.xml" htmlUrl="https://huggingface.co/blog" />
+  <outline type="rss" text="Claude Blog" title="Claude Blog" keedCategory="vendor" xmlUrl="https://claude.com/resources/articles/rss.xml" htmlUrl="https://claude.com/resources/articles" />
+  <outline type="rss" text="Anthropic Engineering（社区代抓）" title="Anthropic Engineering（社区代抓）" keedCategory="vendor" xmlUrl="https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_engineering.xml" htmlUrl="https://www.anthropic.com/engineering" />
+  <outline type="rss" text="Anthropic News（社区代抓）" title="Anthropic News（社区代抓）" keedCategory="vendor" xmlUrl="https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml" htmlUrl="https://www.anthropic.com/news" />
+  <outline type="rss" text="Anthropic Research（社区代抓）" title="Anthropic Research（社区代抓）" keedCategory="vendor" xmlUrl="https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_research.xml" htmlUrl="https://www.anthropic.com/research" />
+  <outline type="rss" text="free-llm-intel 周报" title="free-llm-intel 周报" keedCategory="vendor" xmlUrl="https://free-llm-intel.aishort.top/feeds/llm-weekly.xml" htmlUrl="https://free-llm-intel.aishort.top/digest.html" />
+  <outline type="rss" text="DeepSeek 更新（free-llm-intel 代抓）" title="DeepSeek 更新（free-llm-intel 代抓）" keedCategory="vendor" xmlUrl="https://free-llm-intel.aishort.top/feeds/llm-news-deepseek.xml" htmlUrl="https://api-docs.deepseek.com/zh-cn/updates/" />
+  <outline type="rss" text="通义千问 Qwen（free-llm-intel 代抓）" title="通义千问 Qwen（free-llm-intel 代抓）" keedCategory="vendor" xmlUrl="https://free-llm-intel.aishort.top/feeds/llm-news-aliyun_qwen.xml" htmlUrl="https://qwen.ai/research" />
+  <outline type="rss" text="Kimi Blog（free-llm-intel 代抓）" title="Kimi Blog（free-llm-intel 代抓）" keedCategory="vendor" xmlUrl="https://free-llm-intel.aishort.top/feeds/llm-news-moonshot_kimi.xml" htmlUrl="https://www.kimi.com/blog/" />
+</outline>
+<outline text="Agent 工程" title="Agent 工程">
+  <outline type="rss" text="LangChain Blog" title="LangChain Blog" keedCategory="agent" xmlUrl="https://www.langchain.com/blog/rss.xml" htmlUrl="https://www.langchain.com/blog" />
+  <outline type="rss" text="Claude Code Releases" title="Claude Code Releases" keedCategory="agent" xmlUrl="https://github.com/anthropics/claude-code/releases.atom" htmlUrl="https://github.com/anthropics/claude-code/releases" />
+  <outline type="rss" text="Cursor Blog（社区代抓）" title="Cursor Blog（社区代抓）" keedCategory="agent" xmlUrl="https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_cursor.xml" htmlUrl="https://cursor.com/blog" />
+  <outline type="rss" text="Weaviate Blog" title="Weaviate Blog" keedCategory="agent" xmlUrl="https://weaviate.io/blog/rss.xml" htmlUrl="https://weaviate.io/blog" />
+</outline>
+<outline text="个人博客" title="个人博客">
+  <outline type="rss" text="Simon Willison's Weblog" title="Simon Willison's Weblog" keedCategory="people" xmlUrl="https://simonwillison.net/atom/everything/" htmlUrl="https://simonwillison.net/" />
+  <outline type="rss" text="Lil'Log（Lilian Weng）" title="Lil'Log（Lilian Weng）" keedCategory="people" xmlUrl="https://lilianweng.github.io/index.xml" htmlUrl="https://lilianweng.github.io/" />
+  <outline type="rss" text="Ahead of AI（Sebastian Raschka）" title="Ahead of AI（Sebastian Raschka）" keedCategory="people" xmlUrl="https://magazine.sebastianraschka.com/feed" htmlUrl="https://magazine.sebastianraschka.com/" />
+  <outline type="rss" text="Latent Space" title="Latent Space" keedCategory="people" xmlUrl="https://latent.space/feed" htmlUrl="https://www.latent.space/" />
+  <outline type="rss" text="Interconnects（Nathan Lambert）" title="Interconnects（Nathan Lambert）" keedCategory="people" xmlUrl="https://www.interconnects.ai/feed" htmlUrl="https://www.interconnects.ai/" />
+  <outline type="rss" text="Eugene Yan" title="Eugene Yan" keedCategory="people" xmlUrl="https://eugeneyan.com/rss/" htmlUrl="https://eugeneyan.com/" />
+  <outline type="rss" text="Hamel Husain" title="Hamel Husain" keedCategory="people" xmlUrl="https://hamel.dev/index.xml" htmlUrl="https://hamel.dev/" />
+  <outline type="rss" text="Philipp Schmid" title="Philipp Schmid" keedCategory="people" xmlUrl="https://www.philschmid.de/rss" htmlUrl="https://www.philschmid.de/" />
+  <outline type="rss" text="Addy Osmani" title="Addy Osmani" keedCategory="people" xmlUrl="https://addyo.substack.com/feed" htmlUrl="https://addyo.substack.com/" />
+  <outline type="rss" text="One Useful Thing（Ethan Mollick）" title="One Useful Thing（Ethan Mollick）" keedCategory="people" xmlUrl="https://www.oneusefulthing.org/feed" htmlUrl="https://www.oneusefulthing.org/" />
+  <outline type="rss" text="Import AI（Jack Clark）" title="Import AI（Jack Clark）" keedCategory="people" xmlUrl="https://importai.substack.com/feed" htmlUrl="https://importai.substack.com/" />
+  <outline type="rss" text="Andrej Karpathy" title="Andrej Karpathy" keedCategory="people" xmlUrl="https://karpathy.bearblog.dev/feed/" htmlUrl="https://karpathy.bearblog.dev/" />
+  <outline type="rss" text="Chip Huyen" title="Chip Huyen" keedCategory="people" xmlUrl="https://huyenchip.com/feed.xml" htmlUrl="https://huyenchip.com/" />
+  <outline type="rss" text="Jason Liu" title="Jason Liu" keedCategory="people" xmlUrl="https://jxnl.co/feed_rss_created.xml" htmlUrl="https://jxnl.co/" />
+</outline>
+<outline text="中文" title="中文">
+  <outline type="rss" text="科学空间（苏剑林）" title="科学空间（苏剑林）" keedCategory="zh" xmlUrl="https://kexue.fm/feed" htmlUrl="https://kexue.fm/" />
+  <outline type="rss" text="歸藏的 AI 工具箱" title="歸藏的 AI 工具箱" keedCategory="zh" xmlUrl="https://www.guizang.ai/rss.xml" htmlUrl="https://www.guizang.ai/" />
+  <outline type="rss" text="宝玉的分享" title="宝玉的分享" keedCategory="zh" xmlUrl="https://s.baoyu.io/feed.xml" htmlUrl="https://baoyu.io/" />
+</outline>
+</body>
+</opml>

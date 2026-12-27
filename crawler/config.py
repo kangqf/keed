@@ -13,7 +13,7 @@ DEFAULT_CONFIG = ROOT / "config" / "keed.yml"
 CATEGORIES_EXTRA_FILE = "config/categories_extra.txt"
 CATEGORIES_EXTRA_HEADER = """\
 # feed+ 命令新建的分类：由 crawler/feedcmd.py 维护（票 19），也可以手工编辑。
-# 每行 `id<TAB>名称  # #<issue 编号>`；加载配置时按文件顺序追加到 keed.yml 的 categories 里、排在「综合」(misc) 前面。
+# 每行 `id<TAB>名称  # #<issue 编号>`；加载配置时按文件顺序放进 CustomRSS 所在的大类（个人资讯）。
 # 新分类只靠订阅源的 keedCategory 收文章，没有关键词规则。撤销：重新打开新建它的 feed+ issue（没有别的源固定到它时一并删除）。
 """
 _EXTRA_RE = re.compile(r"^([^\t#]+?)\t(.*?)(?:\s+#\s*#(\d+))?\s*$")
@@ -76,10 +76,12 @@ def merge_categories(base: list[dict], extras: list[ExtraCategory], section: str
 # keed.yml 的 sections 是「大类」：每个大类有自己的 OPML 合集（sources）和分类（categories），
 # 每天的收录上限见 daily.cap_sections（max_items 和 per_category）。加大类或给大类加 OPML 只改 keed.yml。加载后展开成：
 #   cfg["sections"]   [{id, name, max_items, per_category, rules, categories: [分类 id], sources: [合集名]}]，按配置顺序
-#   cfg["sources"]    全部合集（按大类顺序），每项多一个 section 字段
+#   cfg["sources"]    全部合集（加载顺序：priority 大的大类先加载，相同的按配置顺序），每项多一个 section 字段
 #   cfg["categories"] 全部分类（按大类顺序），每项多一个 section 字段
 # 大类没写 categories 时只有一个分类，id、名称和大类相同。rules: true 的大类用 group_map 和 keyword_rules 分类，
 # 都不中落到这个大类的 misc（没有 misc 就是最后一个分类）；其他大类的文章都进它的第一个分类（除非源固定了分类）。
+# 规范化 URL 相同的源只保留先加载的那个：想把别的大类（比如上游安全合集）里已有的源归到某个大类，
+# 给它设 priority（默认 0）。priority 只影响加载顺序，不影响页面和推送的顺序。
 # 没有 sections 的旧配置当成一个大类（id 为空，用顶层的 sources / categories，rules 打开，不限篇数）。
 
 def _expand_sections(cfg: dict) -> None:
@@ -88,6 +90,7 @@ def _expand_sections(cfg: dict) -> None:
         cats = cfg.get("categories") or [{"id": "misc", "name": "综合"}]
         raw = [{"id": "", "name": "", "rules": True, "categories": cats, "sources": cfg.get("sources", [])}]
     sections, sources, categories = [], [], []
+    prio: list[int] = []
     seen_cat: set[str] = set()
     for s in raw:
         sid = str(s.get("id", ""))
@@ -101,12 +104,14 @@ def _expand_sections(cfg: dict) -> None:
             cat_ids.append(c["id"])
         srcs = [{**src, "section": sid} for src in s.get("sources", [])]
         sources += srcs
+        prio += [int(s.get("priority") or 0)] * len(srcs)
         max_items, per_cat = s.get("max_items"), s.get("per_category")
         sections.append({"id": sid, "name": s.get("name", sid), "max_items": int(max_items) if max_items else None,
                          "per_category": int(per_cat) if per_cat else None,
                          "rules": bool(s.get("rules", False)), "categories": cat_ids,
                          "sources": [x["name"] for x in srcs]})
-    cfg["sections"], cfg["sources"], cfg["categories"] = sections, sources, categories
+    order = sorted(range(len(sources)), key=lambda i: -prio[i])   # 稳定排序：同 priority 保持配置顺序
+    cfg["sections"], cfg["sources"], cfg["categories"] = sections, [sources[i] for i in order], categories
 
 
 def custom_section(cfg: dict) -> str | None:

@@ -35,11 +35,11 @@ def test_first_run_writes_day_list_index_page_and_seen(env):
     assert day["count"] == 2
     assert day["stats"] == {"feeds": 3, "ok": 2, "failed": 1, "new": 2}
     assert [c["id"] for c in day["categories"]] == [
-        "vuln", "web", "redteam", "binary", "mobile", "threat", "cloud", "misc", "personal", "feedly", "media"]
+        "vuln", "web", "redteam", "binary", "mobile", "threat", "cloud", "misc", "vendor", "agent", "people", "zh", "personal", "feedly", "media"]
     assert day["categories"][0] == {"id": "vuln", "name": "漏洞与利用", "section": "security"}
-    # 大类：安全资讯（8 个分类）、个人资讯、feedly（各一个同名分类）
+    # 大类：安全资讯（8 个分类）、大模型与 Agent（4 个）、个人资讯（1 个）、feedly（2 个）
     assert [(s["id"], s["name"], len(s["categories"])) for s in day["sections"]] == [
-        ("security", "安全资讯", 8), ("personal", "个人资讯", 1), ("feedly", "feedly", 2)]
+        ("security", "安全资讯", 8), ("llm", "大模型与 Agent", 4), ("personal", "个人资讯", 1), ("feedly", "feedly", 2)]
 
     # 命中 highlight 的排在最前
     first = day["items"][0]

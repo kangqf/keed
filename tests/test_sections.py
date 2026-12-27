@@ -36,7 +36,9 @@ def _items(n, cat, section, hot=False, start=0):
 def test_real_config_has_three_sections_with_limits():
     cfg = load_config()
     assert [(s["id"], s["name"], s["max_items"], s["per_category"], s["rules"]) for s in cfg["sections"]] == [
-        ("security", "安全资讯", 50, 10, True), ("personal", "个人资讯", 50, None, False), ("feedly", "feedly", 50, None, False)]
+        ("security", "安全资讯", 50, 10, True), ("llm", "大模型与 Agent", 50, None, False),
+        ("personal", "个人资讯", 50, None, False), ("feedly", "feedly", 50, None, False)]
+    assert cfg["sources"][0]["name"] == "LLM"   # priority 1：先于安全资讯加载
     assert {s["section"] for s in cfg["sources"] if s["name"] in ("CyberSecurityRSS", "wechat2rss")} == {"security"}
     assert [s["section"] for s in cfg["sources"] if s["name"] in ("CustomRSS", "Feedly")] == ["personal", "feedly"]
 
@@ -125,3 +127,32 @@ def test_repo_prune_and_move_files_parse():
     pruned, moves = read_pruned(root), read_moves(root)
     assert len(pruned) > 800 and len(moves) > 80
     assert not (pruned & set(moves)) and not (pruned & {normalize_url(u) for u in moves.values()})
+
+
+def test_priority_section_claims_feeds_that_also_appear_in_other_sections(tmp_path):
+    """同一个源出现在两个大类：priority 大的大类先加载，源归它；页面和推送仍按 sections 的顺序。"""
+    root = tmp_path / "repo"
+    cfg = _cfg(root, [
+        {"id": "s", "name": "安全", "rules": True, "categories": SEC_CATS,
+         "sources": [{"name": "Up", "file": "config/rss/Up.opml"}]},
+        {"id": "ai", "name": "AI", "priority": 1, "categories": [{"id": "lab", "name": "厂商"}],
+         "sources": [{"name": "LLM", "file": "config/rss/LLM.opml"}]},
+    ])
+    write_opml(root / "config/rss/Up.opml", [("Misc", "OpenAI", "http://openai.com/news/rss.xml"),
+                                             ("Misc", "Sec Blog", "https://sec.example.com/feed")])
+    write_opml(root / "config/rss/LLM.opml", [("厂商", "OpenAI News", "https://openai.com/news/rss.xml")])
+    assert [s["name"] for s in cfg["sources"]] == ["LLM", "Up"]
+    assert [s["id"] for s in cfg["sections"]] == ["s", "ai"]
+    feeds = load_feeds(cfg)
+    assert [(f.title, f.section) for f in feeds] == [("OpenAI News", "ai"), ("Sec Blog", "s")]
+
+
+def test_llm_opml_pins_every_feed_to_a_category_of_its_section():
+    cfg = load_config()
+    from crawler.sources import read_collection
+
+    src = next(s for s in cfg["sources"] if s["name"] == "LLM")
+    feeds = read_collection(Path(cfg["_root"]), src)
+    llm_cats = {c["id"] for c in cfg["categories"] if c["section"] == "llm"}
+    assert len(feeds) >= 30 and all(f.category in llm_cats for f in feeds)
+    assert {f.category for f in feeds} == llm_cats
