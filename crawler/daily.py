@@ -120,7 +120,7 @@ def run_daily(data_dir: Path, cfg: dict, getter: Getter = http_get, now=None) ->
         "failed": sorted(({"url": r.feed.url, "title": r.feed.title, "error": r.error} for r in failed),
                          key=lambda x: x["url"]),
     }
-    write_health(docs, health)
+    write_health(docs, health, cfg.get("repo", ""))
     by_cat: dict[str, int] = {}
     for it in items:
         by_cat[it["category"]] = by_cat.get(it["category"], 0) + 1
