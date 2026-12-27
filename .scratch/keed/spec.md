@@ -247,3 +247,5 @@ Implemented: main（01–10、13–19 完成，11–12 待人工验收）
 - 列表 JSON（feed/<日期>.json、index.json）新增 `sections`（id、name、categories），每个分类和文章多一个 `section` 字段；推送端和阅读器不依赖它们。
 - `feed+` 写入 CustomRSS（个人资讯）；不填分类归入个人资讯，填现有分类就固定到它，新分类建在个人资讯里。
 - 源梳理：`config/pruned_feeds.txt`（删除：日均 > 5 篇、抓取失败且找不到新地址、2 年没更新、数据不足）和 `config/feed_moves.txt`（失效后找到的新地址、重定向）在读取 OPML 时应用，上游副本不改；CustomRSS 不受删除清单影响。
+- feedly 大类有两个分类：feedly（默认）和影视书籍（`media`，BBTTBA、WOW! eBook 用 keedCategory 固定）。
+- 推送白名单：keed.yml `push`（大类或大类/分类，id 或名称）→ 抓取端解析成分类 id，写进 feed/<日期>.json 的 `push`；推送端取合并日期里最新一天的 `push` 过滤，标题行注明「另有 N 篇不在推送白名单里」。没有 `push` 字段 = 全部推送（兼容旧数据）。

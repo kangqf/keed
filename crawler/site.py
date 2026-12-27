@@ -105,6 +105,8 @@ def write_day(docs: Path, day: str, new_items: list[dict], stats: dict, cfg: dic
         "categories": categories_meta(cfg),
         "items": merged,
     }
+    if cfg.get("push_categories") is not None:
+        obj["push"] = cfg["push_categories"]   # 推送白名单（分类 id），推送端只推这些分类；没有这个字段 = 全部推送
     dump_json(path, obj)
     return obj
 

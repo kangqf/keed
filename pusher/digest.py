@@ -71,7 +71,16 @@ def _item(r, it, site) -> str:
             f"  📖 {short_mark_url(site, it['id'])}")
 
 
+def push_whitelist(days: list[dict]) -> set[str] | None:
+    """推送白名单（分类 id）：取日期最新、带 push 字段的那天（抓取端按当时的 keed.yml 写入）。都没有 = 全部推送。"""
+    for day in sorted(days, key=lambda d: d.get("date", ""), reverse=True):
+        if day.get("push") is not None:
+            return set(day["push"])
+    return None
+
+
 def _merge(days: list[dict]):
+    """返回 (推送的篇数, 不在白名单里的篇数, [(分类名, 排好序的文章)])。"""
     cats: list[dict] = []
     seen_cat = set()
     items: dict[str, dict] = {}
@@ -82,14 +91,20 @@ def _merge(days: list[dict]):
                 cats.append(c)
         for it in day.get("items", []):
             items.setdefault(it["id"], it)
+    allow = push_whitelist(days)
     groups: dict[str, list[dict]] = {}
+    skipped = 0
     for it in items.values():
-        groups.setdefault(it.get("category", "misc"), []).append(it)
+        cid = it.get("category", "misc")
+        if allow is not None and cid not in allow:
+            skipped += 1
+            continue
+        groups.setdefault(cid, []).append(it)
     for cid in groups:
         if cid not in seen_cat:
             cats.append({"id": cid, "name": cid})
     blocks = [(c["name"], sorted(groups[c["id"]], key=rank_key)) for c in cats if groups.get(c["id"])]
-    return len(items), blocks
+    return len(items) - skipped, skipped, blocks
 
 
 def _size(s: str) -> int:
@@ -135,14 +150,16 @@ def build_messages(days: list[dict], cfg, *, max_bytes: int = MAX_BYTES,
     cfg 是推送配置（pusher.config.Config，用到 site、fmt、per_cat），和 test_message、reminder_message 一致。
 
     放不下时逐步减少每类篇数（最少 1 篇）；每类 1 篇仍放不下，就截掉后面的分类并在末尾说明。
+    列表数据里有 push（推送白名单）时只推这些分类的文章，「共 N 篇」也只算它们。
     """
     r, site, per_cat = FORMATS[cfg.fmt].renderer, cfg.site, cfg.per_cat
     dates = sorted(d["date"] for d in days)
     label = dates[0] if len(dates) == 1 else f"{dates[0]} ~ {dates[-1]}"
-    total, cats = _merge(days)
+    total, skipped, cats = _merge(days)
+    more = f"（另有 {skipped} 篇不在推送白名单里，见完整列表）" if skipped else ""
 
     def blocks_for(n: int) -> list[list[str]]:
-        head = [r.title(f"{SITE_NAME} · {label}"), f"共 {total} 篇，每类显示前 {n} 篇",
+        head = [r.title(f"{SITE_NAME} · {label}"), f"共 {total} 篇，每类显示前 {n} 篇{more}",
                 *_full_list([(d, f"{site}/day/{d}.html") for d in dates])]
         if not cats:
             head.append("（没有文章）")

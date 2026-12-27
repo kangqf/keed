@@ -2,19 +2,20 @@
 <opml version="2.0">
 <head><title>Feedly</title></head>
 <body>
-<!-- 从 Feedly 导出（2026-12-27），按源梳理规则去掉了失效、2 年以上没更新的源；换了地址的已改成新地址。分组沿用 Feedly 的。-->
+<!-- 从 Feedly 导出（2026-12-27），按源梳理规则去掉了失效、2 年以上没更新的源；换了地址的已改成新地址。分组沿用 Feedly 的。
+keedCategory="media" 的源固定到分类「影视书籍」（默认不推送到 SeaTalk，见 keed.yml 的 push），其他源都在分类「feedly」。-->
 <outline text="archive" title="archive">
   <outline type="rss" text="AddyOsmani.com" title="AddyOsmani.com" xmlUrl="http://feeds.feedburner.com/addyosmani" />
   <outline type="rss" text="Blog中文翻译" title="Blog中文翻译" xmlUrl="http://feeds.feedburner.com/zhanbin" />
 </outline>
 <outline text="RSSHub" title="RSSHub">
-  <outline type="rss" text="BBTTBA - 磁力订阅" title="BBTTBA - 磁力订阅" xmlUrl="https://www.bbttba.com/update-rss.php?id=movies" />
+  <outline type="rss" text="BBTTBA - 磁力订阅" title="BBTTBA - 磁力订阅" keedCategory="media" xmlUrl="https://www.bbttba.com/update-rss.php?id=movies" />
 </outline>
 <outline text="good" title="good">
   <outline type="rss" text="Tuan Tran" title="Tuan Tran" xmlUrl="https://ttuan.xyz/feed.xml" />
   <outline type="rss" text="Dr. Mark Nan Tu 涂南博士" title="Dr. Mark Nan Tu 涂南博士" xmlUrl="http://drnantu.com/blog/feed" />
   <outline type="rss" text="阮一峰的网络日志" title="阮一峰的网络日志" xmlUrl="http://feeds.feedburner.com/ruanyifeng" />
-  <outline type="rss" text="WOW! eBook" title="WOW! eBook" xmlUrl="http://feeds.feedburner.com/wowebook" />
+  <outline type="rss" text="WOW! eBook" title="WOW! eBook" keedCategory="media" xmlUrl="http://feeds.feedburner.com/wowebook" />
   <outline type="rss" text="tlanyan" title="tlanyan" xmlUrl="https://itlanyan.com/feed/" />
   <outline type="rss" text="胡涂说" title="胡涂说" xmlUrl="https://hutusi.com/feed.xml" />
   <outline type="rss" text="一面之猿网" title="一面之猿网" xmlUrl="http://www.chunel.cn/atom.xml" />

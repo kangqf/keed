@@ -84,9 +84,19 @@ sections:
   - id: feedly
     name: feedly
     max_items: 50
+    categories:
+      - {id: feedly, name: feedly}       # 默认分类：没有固定分类的源都进这里
+      - {id: media,  name: 影视书籍}      # BT 影视、电子书：在 feedly.opml 里用 keedCategory="media" 固定到这里
     sources:
       - name: Feedly                 # 从 Feedly 导出的订阅（2026-12-27 梳理后保留的）
         file: config/rss/feedly.opml
+
+# 推送到 SeaTalk 的白名单：每项是「大类」（整个大类，包括以后新增的分类）或「大类/分类」（只推这个分类），
+# 大类和分类都可以写 id 或名称。不在白名单里的文章照常收录、在网页上能看到，只是不推送。不写 push = 全部推送。
+push:
+  - security          # 安全资讯：全部 8 个分类
+  - personal          # 个人资讯：包括 feed+ 新建的分类
+  - feedly/feedly     # feedly：只推默认分类，不推「影视书籍」
 
 # 以下两层规则只用于 rules: true 的大类（安全资讯）
 # 第一层：OPML 分组 → 分类；未列出或值为 auto 的分组走关键词规则

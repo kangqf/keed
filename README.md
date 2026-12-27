@@ -45,11 +45,12 @@
 | --- | --- | --- | --- |
 | 安全资讯（`security`） | CyberSecurityRSS、Chinese-Security-RSS、awesome-security-feed、wechat2rss（上游），SecurityExtra（自己补充的安全源） | 漏洞与利用 … 综合 8 类，按分组映射和关键词规则分 | 每类最多 10 篇，总数 max(50, 各类保底之和)：先每类取前 10，合计不到 50 再按排序补到 50 |
 | 个人资讯（`personal`） | CustomRSS（手动添加，`feed+` 写入） | 个人资讯（`feed+` 新建的分类也在这里） | 50 篇 |
-| feedly（`feedly`） | Feedly（`config/rss/feedly.opml`，从 Feedly 导出后梳理过） | feedly | 50 篇 |
+| feedly（`feedly`） | Feedly（`config/rss/feedly.opml`，从 Feedly 导出后梳理过） | feedly（默认）、影视书籍（BBTTBA、WOW! eBook，在 OPML 里用 `keedCategory="media"` 固定） | 50 篇 |
 
 - 超过上限时按 highlight → 内容较长 → 发布时间新 排序取前面的，去掉的文章不会再出现。
 - **加大类**：在 `sections` 里加一项（`id`、`name`、`max_items`，可选 `per_category`、`rules`、`categories`），`sources` 里列它的 OPML 文件；**给大类加 OPML**：把文件放进 `config/rss/`，在对应大类的 `sources` 里加一行。字段说明见 keed.yml 里的注释。
 - 所有大类的合集按顺序加载，规范化 URL 相同的源只保留第一次出现的那个。
+- **推送白名单**：keed.yml 的 `push` 决定哪些文章推送到 SeaTalk。每项是「大类」（整个大类，包括以后新增的分类）或「大类/分类」，id 或名称都可以，例如 `security`、`feedly/feedly`、`安全资讯/漏洞与利用`。现在推送安全资讯、个人资讯全部和 feedly 的默认分类，不推「影视书籍」。不在白名单里的文章照常收录、网页上能看到。抓取端把白名单解析成分类 id 写进每天的列表 JSON（`push` 字段），推送端只推这些分类；没写 `push` 就全部推送。写错的项会在抓取日志里打印警告并忽略。
 - **源梳理**（2026-12-27）：删除近 30 天日均超过 5 篇、抓取失败且找不到新地址、2 年以上没更新的源（`config/pruned_feeds.txt`，每行带原因）；旧地址失效但找到新地址、或者会重定向的源换成新地址（`config/feed_moves.txt`）。恢复某个源：删掉删除清单里那一行。CustomRSS 不受删除清单影响。
 
 ## 用 issue 管理订阅源

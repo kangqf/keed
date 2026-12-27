@@ -863,7 +863,7 @@ def test_daily_run_puts_articles_of_feed_pinned_to_new_category_under_it(repo, t
     day = json.loads((data / "docs/feed/2026-12-28.json").read_text(encoding="utf-8"))
     assert {it["category"] for it in day["items"]} == {"c-30caea"}
     # feed+ 新建的分类属于 CustomRSS 所在的大类「个人资讯」
-    assert [c["id"] for c in day["categories"]][-3:] == ["personal", "c-30caea", "feedly"]
+    assert [c["id"] for c in day["categories"]][-4:] == ["personal", "c-30caea", "feedly", "media"]
     assert {"id": "c-30caea", "name": "供应链安全", "section": "personal"} in day["categories"]
     assert {it["section"] for it in day["items"]} == {"personal"}
     page = (data / "docs/day/2026-12-28.html").read_text(encoding="utf-8")

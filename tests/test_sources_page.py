@@ -357,7 +357,7 @@ def extra_cat_env(env):
 def test_category_list_in_sources_json_and_dropdown_includes_new_categories(extra_cat_env):
     _, data = extra_cat_env
     src = read_json(data / "docs" / "sources.json")
-    assert [c["id"] for c in src["categories"]][-3:] == ["personal", "c-30caea", "feedly"]
+    assert [c["id"] for c in src["categories"]][-4:] == ["personal", "c-30caea", "feedly", "media"]
     page = (data / "docs" / "sources.html").read_text(encoding="utf-8")
     opts = re.findall(r'<option value="([^"]*)">([^<]*)</option>', page.split('id="addcat"')[1].split("</select>")[0])
     assert opts[0] == ("", "自动分类（个人资讯）") and ("c-30caea", "供应链安全") in opts

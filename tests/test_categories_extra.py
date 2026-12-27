@@ -11,7 +11,7 @@ def test_extra_categories_are_loaded_into_custom_section_in_file_order(tmp_path)
     cfg = load_config(root=tmp_path)
     ids = [c["id"] for c in cfg["categories"]]
     assert ids == ["vuln", "web", "redteam", "binary", "mobile", "threat", "cloud", "misc",
-                   "personal", "ai-sec", "c-1a2b3c", "hw", "feedly"]
+                   "personal", "ai-sec", "c-1a2b3c", "hw", "feedly", "media"]
     names = {c["id"]: c["name"] for c in cfg["categories"]}
     assert names["c-1a2b3c"] == "供应链 与 开源" and names["hw"] == "Hardware"
     assert {c["id"]: c["section"] for c in cfg["categories"]}["hw"] == "personal"
@@ -20,8 +20,8 @@ def test_extra_categories_are_loaded_into_custom_section_in_file_order(tmp_path)
 
 def test_missing_extra_file_leaves_categories_unchanged(tmp_path):
     cfg = load_config(root=tmp_path)
-    assert [c["id"] for c in cfg["categories"]][-3:] == ["misc", "personal", "feedly"]
-    assert len(cfg["categories"]) == 10
+    assert [c["id"] for c in cfg["categories"]][-4:] == ["misc", "personal", "feedly", "media"]
+    assert len(cfg["categories"]) == 11
 
 
 def test_extras_go_before_misc_when_custom_rss_is_in_a_rules_section(tmp_path):

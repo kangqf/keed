@@ -520,6 +520,7 @@ def test_new_category_created_by_feed_add_is_rendered_from_day_data(run, capsys)
     cats = [c for c in day["categories"] if c["id"] != "misc"]
     day["categories"] = cats + [{"id": "c-30caea", "name": "供应链安全"}, {"id": "misc", "name": "综合"}]
     day["items"][0]["category"] = "c-30caea"
+    day["push"] = day.get("push", []) + ["c-30caea"]   # 新分类在「个人资讯」里，整个大类在推送白名单里
     title = day["items"][0]["title"]
     run(["preview", "2026-12-27"], site=FakeSite({f"{SITE}/feed/2026-12-27.json": day}))
     out = capsys.readouterr().out

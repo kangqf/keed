@@ -129,6 +129,40 @@ def source_section(cfg: dict, src: dict) -> str:
     return secs[0]["id"] if secs else ""
 
 
+def resolve_push(cfg: dict) -> list[str] | None:
+    """keed.yml 的 push（推送到 SeaTalk 的白名单）→ 推送的分类 id 列表；没写 push 返回 None（全部推送）。
+
+    每一项是「大类」（整个大类，包括以后新增的分类）或「大类/分类」（只推这个分类），大类和分类都可以写 id 或名称
+    （不区分大小写）。写错的项打印警告后忽略，不让每日抓取失败。"""
+    raw = cfg.get("push")
+    if raw is None:
+        return None
+    first = (cfg.get("sections") or [{"id": ""}])[0]["id"]
+    secs = cfg.get("sections") or []
+    out: list[str] = []
+
+    def find(items, key):
+        k = key.strip().lower()
+        return next((x for x in items if x["id"].lower() == k or x.get("name", "").lower() == k), None)
+
+    for entry in raw or []:
+        sec_key, _, cat_key = str(entry).partition("/")
+        sec = find(secs, sec_key)
+        if not sec:
+            print(f"[!] keed.yml push：没有大类 {sec_key.strip()!r}，忽略 {entry!r}")
+            continue
+        cats = [c for c in cfg["categories"] if c.get("section", first) == sec["id"]]
+        if cat_key.strip():
+            cat = find(cats, cat_key)
+            if not cat:
+                print(f"[!] keed.yml push：大类 {sec['name']} 里没有分类 {cat_key.strip()!r}，忽略 {entry!r}")
+                continue
+            cats = [cat]
+        out += [c["id"] for c in cats if c["id"] not in out]
+    order = [c["id"] for c in cfg["categories"]]
+    return sorted(out, key=order.index)
+
+
 def load_config(path: str | Path | None = None, root: str | Path | None = None) -> dict:
     """读取 keed.yml。root 是仓库根（OPML、屏蔽列表、categories_extra.txt 都相对它），默认是代码所在的仓库。"""
     p = Path(path) if path else DEFAULT_CONFIG
@@ -163,4 +197,5 @@ def load_config(path: str | Path | None = None, root: str | Path | None = None) 
     cfg["_root"] = str(root)
     cfg["_yml_categories"] = [dict(c) for c in cfg["categories"]]
     cfg["categories"] = merge_categories(cfg["_yml_categories"], read_extra_categories(root), custom_section(cfg))
+    cfg["push_categories"] = resolve_push(cfg)
     return cfg
