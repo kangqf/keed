@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 import requests
 
 from .fetch import IMAGE_MAX_BYTES, Getter, ImageGetter, http_get, http_get_image, http_get_page, parse_feed
-from .gh import GitHubClient, GitRepo, is_owner_command, publish_with_retry
+from .gh import PUBLISH_ATTEMPTS, GitHubClient, GitRepo, is_owner_command, publish_with_retry
 from .images import ImageError, to_png
 from .paras import (IMAGE_MAX_COUNT, IMG, IMG_MARK, TOO_MANY_IMAGES, ImageRef, html_to_paras, img_placeholder,
                     is_tiny)
@@ -67,7 +67,7 @@ def handle_issue(data_dir: Path, cfg: dict, number: int, gh=None, getter: Getter
     return 0
 
 
-def publish(data_dir: Path, cfg: dict, gh, repo, message: str, now=None, attempts: int = 5) -> None:
+def publish(data_dir: Path, cfg: dict, gh, repo, message: str, now=None, attempts: int = PUBLISH_ATTEMPTS) -> None:
     """把本次运行写的文件推送到 data 分支（gh.publish_with_retry）。
 
     精读运行按 issue 各自一个并发组，可能和别的精读运行、每日抓取同时写 data 分支。先把本次写的全文提交，
