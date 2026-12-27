@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import xml.etree.ElementTree as ET
@@ -27,17 +28,20 @@ from typing import Callable
 from urllib.parse import urljoin, urlsplit
 
 from .classify import Classifier
+from .config import (CATEGORIES_EXTRA_FILE, CATEGORIES_EXTRA_HEADER, extra_line, merge_categories,
+                     parse_extra_line, read_extra_categories)
 from .fetch import Getter, http_get, looks_like_html, parse_feed
 from .gh import GitHubClient, GitRepo, is_owner_command, issue_labels, publish_with_retry
 from .sources import (BLOCKED_FEEDS_FILE, BLOCKED_GROUPS_FILE, Blocklist, custom_source, parse_block_line,
                       read_blocked_lines, read_collection)
-from .site import FEED_PREFIXES, load_json
+from .site import FEED_ADD, FEED_BLOCK, FEED_PREFIXES, GROUP_BLOCK, load_json
 from .util import clip, normalize_url, now_local
 
 _CMD_RE = re.compile(r"^\s*(" + "|".join(re.escape(p[:-1]) for p in FEED_PREFIXES) + r")\s*:\s*(.*?)\s*$",
                      re.I | re.S)
 PREVIEW_N = 5
 STATS_DAYS = 7
+ADD, BLOCK, GROUP = FEED_ADD[:-1], FEED_BLOCK[:-1], GROUP_BLOCK[:-1]   # 命令名（前缀去掉冒号）："feed+" 等
 EFFECTS_FILE = "config/feed_effects.json"
 UNDONE_LABEL = "undone"
 
@@ -46,9 +50,9 @@ UNDONE_LABEL = "undone"
 
 @dataclass
 class Command:
-    kind: str           # "feed+" / "feed-" / "group-"
+    kind: str           # ADD / BLOCK / GROUP（"feed+" / "feed-" / "group-"）
     arg: str            # URL 或 "合集/分组"
-    category: str = ""  # feed+ 的分类 id（原样，校验在后面）
+    category: str = ""  # feed+ 的分类：id、名称或新分类名（URL 后面的整段）
     extra: list[str] = field(default_factory=list)   # 多余的参数
 
 
@@ -64,19 +68,20 @@ def _strip_url(s: str) -> str:
 
 
 def parse_command(title: str) -> Command | None:
-    """宽松解析：允许多余空格、URL 用 <> 包起来、分类 id 大小写不限。不认识的标题返回 None。"""
+    """宽松解析：允许多余空格、URL 用 <> 包起来。feed+ 的分类是 URL 后面的整段（可以有空格，原样保留大小写）。
+    不认识的标题返回 None。"""
     m = _CMD_RE.match(title or "")
     if not m:
         return None
     kind, rest = m.group(1).lower(), m.group(2)
-    if kind == "group-":
+    if kind == GROUP:
         return Command(kind, rest.strip())
-    parts = re.findall(r"<[^>]*>|\S+", rest)
-    url = _strip_url(parts[0]) if parts else ""
-    args = parts[1:]
-    cat = args[0].strip().lower() if (kind == "feed+" and args) else ""
-    extra = args[1:] if kind == "feed+" else args
-    return Command(kind, url, cat, extra)
+    t = re.match(r"\s*(<[^>]*>|\S+)?\s*(.*)$", rest, re.S)
+    url = _strip_url(t.group(1) or "")
+    tail = t.group(2).strip()
+    if kind == ADD:
+        return Command(kind, url, re.sub(r"\s+", " ", tail))
+    return Command(kind, url, "", tail.split())
 
 
 # ---------------------------------------------------------------- 入口
@@ -101,9 +106,9 @@ def handle_feed_issue(root: Path | None, cfg: dict, number: int, gh=None, getter
         # 已经生效：重新打开 = 撤销；其他情况（手动触发、上次推送后没来得及关闭）只提示
         change = Change(lambda: undo(ctx)) if action == "reopened" else Change(lambda: already_applied(ctx))
     else:   # 没有生效过（新开、之前失败、或者已撤销带 undone 标签）→ 执行
-        if cmd.kind == "feed+":
+        if cmd.kind == ADD:
             change = plan_add(ctx, cmd)
-        elif cmd.kind == "feed-":
+        elif cmd.kind == BLOCK:
             change = plan_block_feed(ctx, cmd)
         else:
             change = plan_block_group(ctx, cmd)
@@ -416,16 +421,13 @@ def one_line(s: str, n: int = 80) -> str:
     return clip(re.sub(r"\s+", " ", s or "").strip(), n)
 
 
-USAGE = (
-    "命令格式（标题）：\n"
-    "- `feed+: <url> [分类id]`：添加订阅源（RSS 地址或网站首页）；分类id 可选，取值 {cats}\n"
-    "- `feed-: <url>`：屏蔽一个订阅源（按规范化 URL 精确匹配）\n"
-    "- `group-: <合集名>/<分组名>`：屏蔽整个 OPML 分组"
-)
-
-
 def usage(cfg: dict) -> str:
-    return USAGE.format(cats=" / ".join(f"`{c['id']}`" for c in cfg.get("categories", [])))
+    cats = " / ".join(f"`{c['id']}`" for c in cfg.get("categories", []))
+    return ("命令格式（标题）：\n"
+            f"- `{FEED_ADD} <url> [分类]`：添加订阅源（RSS 地址或网站首页）；分类可选，填现有分类的 id 或名称（{cats}），"
+            "都不是就新建一个这个名字的分类\n"
+            f"- `{FEED_BLOCK} <url>`：屏蔽一个订阅源（按规范化 URL 精确匹配）\n"
+            f"- `{GROUP_BLOCK} <合集名>/<分组名>`：屏蔽整个 OPML 分组")
 
 
 def fail(ctx: Ctx, reason: str, hint: str = "") -> Change:
@@ -459,14 +461,12 @@ def _valid_url(url: str) -> str:
 
 def plan_add(ctx: Ctx, cmd: Command) -> Change:
     cfg = ctx.cfg
-    cat_ids = [c["id"] for c in cfg.get("categories", [])]
     url = _valid_url(cmd.arg)
     if not url:
         return fail(ctx, f"{code(cmd.arg) if cmd.arg else '没有填地址'}不是 http(s) 地址。", usage(cfg))
-    if cmd.extra:
-        return fail(ctx, f"参数太多：{code(' '.join(cmd.extra))}。", usage(cfg))
-    if cmd.category and cmd.category not in cat_ids:
-        return fail(ctx, f"分类id {code(cmd.category)} 无效，可选：{' / '.join(f'`{c}`' for c in cat_ids)}。")
+    cat = clean_text(cmd.category)
+    if "#" in cat:
+        return fail(ctx, f"分类名 {code(cat)} 里不能有 `#`（`#` 用来在配置文件里标注 issue 编号）。", usage(cfg))
     # 输入地址本身已经在某个合集里：不用联网
     if normalize_url(url) in all_subscriptions(ctx):
         return Change(lambda: apply_add(ctx, cmd, url, None))
@@ -476,11 +476,47 @@ def plan_add(ctx: Ctx, cmd: Command) -> Change:
     return Change(lambda: apply_add(ctx, cmd, url, p))
 
 
+def current_categories(ctx: Ctx) -> list[dict]:
+    """keed.yml 的分类 + 当前（拉取最新 main 之后的）categories_extra.txt。"""
+    base = ctx.cfg.get("_yml_categories", ctx.cfg.get("categories", []))
+    return merge_categories(base, read_extra_categories(ctx.root))
+
+
+def _squash(s: str) -> str:
+    return re.sub(r"\s+", "", s).lower()
+
+
+def new_category_id(name: str, taken: set[str]) -> str:
+    """名称是 ASCII 且只有字母、数字、空格、-、_ 时：小写、空格换成 -；否则 c- 加名称 sha1 的前 6 位。
+    和已有 id 重复时加 -2、-3……"""
+    if re.fullmatch(r"[A-Za-z0-9 _-]+", name) and name.strip(" -_"):
+        base = re.sub(r" +", "-", name.strip().lower())
+    else:
+        base = "c-" + hashlib.sha1(name.encode("utf-8")).hexdigest()[:6]
+    cid, i = base, 2
+    while cid in taken:
+        cid, i = f"{base}-{i}", i + 1
+    return cid
+
+
+def resolve_category(ctx: Ctx, text: str) -> tuple[str, str, bool]:
+    """feed+ 的分类文本 → (id, 名称, 是否新建)。先按 id（不区分大小写），再按名称（忽略空格、不区分大小写），
+    都匹配不上就新建（只算出 id，写文件由调用方做）。"""
+    cats = current_categories(ctx)
+    for c in cats:
+        if c["id"].lower() == text.lower():
+            return c["id"], c["name"], False
+    for c in cats:
+        if _squash(c["name"]) == _squash(text):
+            return c["id"], c["name"], False
+    return new_category_id(text, {c["id"] for c in cats}), text, True
+
+
 def _by(issue: int | None) -> str:
     return f"#{issue}" if issue else "手工添加的一行"
 
 
-def _blocked_elsewhere(ctx: Ctx, blocks: Blocklist, urls: list[str], subs: list[Sub]) -> str:
+def _blocked_elsewhere(blocks: Blocklist, urls: list[str], subs: list[Sub]) -> str:
     """feed+ 不能处理的屏蔽（不改配置，回复原因）：keed.yml 的 exclude_feeds，或者所在分组整个被屏蔽
     （合集里的每一处都被分组屏蔽才算；有一处没被屏蔽，这个源其实已经在抓了）。返回原因，空串 = 没有。"""
     for u in urls:
@@ -512,7 +548,7 @@ def apply_add(ctx: Ctx, cmd: Command, url: str, p: Probe | None) -> Result:
     existing = next((subs[k] for k in keys if k in subs), [])
     blocks = Blocklist(ctx.cfg, ctx.root)
 
-    why = _blocked_elsewhere(ctx, blocks, list(dict.fromkeys([url, feed_url] + [s.url for s in existing])), existing)
+    why = _blocked_elsewhere(blocks, list(dict.fromkeys([url, feed_url] + [s.url for s in existing])), existing)
     if why:
         return fail_result(ctx, why)
     line_blocked = any(blocks.feed_block(u) for u in (url, feed_url))
@@ -524,6 +560,14 @@ def apply_add(ctx: Ctx, cmd: Command, url: str, p: Probe | None) -> Result:
         return fail_result(ctx, "处理期间这个地址的订阅状态被别的提交改了。")
 
     effects: list[dict] = []
+    if not existing and cmd.category:
+        cat_id, cat_name, created = resolve_category(ctx, clean_text(cmd.category))
+        if created:
+            line = extra_line(cat_id, cat_name, n)
+            append_line(ctx.root / CATEGORIES_EXTRA_FILE, line, CATEGORIES_EXTRA_HEADER)
+            effects.append({"op": "add_category", "file": CATEGORIES_EXTRA_FILE, "line": line})
+    else:
+        cat_id, cat_name, created = "", "", False
     unblocked = remove_block_lines(ctx.root / BLOCKED_FEEDS_FILE, lambda e, m: normalize_url(e) in keys)
     effects += [{"op": "remove_block", "file": BLOCKED_FEEDS_FILE, "line": r.line} for r in unblocked]
     by = "、".join(_by(r.issue) for r in unblocked)
@@ -532,39 +576,45 @@ def apply_add(ctx: Ctx, cmd: Command, url: str, p: Probe | None) -> Result:
         return Result(
             f"✅ 这个源已经在 {_sub_where(s)} 里（{code(s.title)}，`{s.url}`），之前被 {by} 屏蔽，现已解除屏蔽。"
             "\n\n明天的每日抓取起生效；重新打开这个 issue 即可撤销（恢复屏蔽）。",
-            close=True, message=f"订阅源：feed+ #{n} 解除屏蔽 {one_line(s.title or s.url)}", effects=effects)
+            close=True, message=f"订阅源：{ADD} #{n} 解除屏蔽 {one_line(s.title or s.url)}", effects=effects)
 
     title = clean_text(p.title) or (urlsplit(feed_url).hostname or feed_url)
     attrs = {"title": title, "text": title, "type": "rss", "xmlUrl": feed_url}
     if p.discovered:
         attrs["htmlUrl"] = url
-    if cmd.category:
-        attrs["keedCategory"] = cmd.category
+    if cat_id:
+        attrs["keedCategory"] = cat_id
     attrs["keedIssue"] = str(n)
     append_outline(ctx.custom_path(), attrs)
     effects.append({"op": "add_outline", "file": ctx.custom_rel(), "attrs": {k: clean_text(v) for k, v in attrs.items()}})
-    return Result(_added_comment(ctx, cmd, url, p, title, by), close=True,
-                  message=f"订阅源：feed+ #{n} {one_line(title)}", effects=effects)
+    msg = f"订阅源：{ADD} #{n} {one_line(title)}" + (f"（新建分类 {cat_name}）" if created else "")
+    return Result(_added_comment(ctx, url, p, title, by, cat_id, created), close=True, message=msg, effects=effects)
 
 
-def _added_comment(ctx: Ctx, cmd: Command, url: str, p: Probe, title: str, unblocked_by: str) -> str:
-    cfg = ctx.cfg
-    names = {c["id"]: c["name"] for c in cfg.get("categories", [])}
-    clf = Classifier(cfg, year=ctx.now.year)
+def _added_comment(ctx: Ctx, url: str, p: Probe, title: str, unblocked_by: str, cat_id: str, created: bool) -> str:
+    cats = current_categories(ctx)   # 已经包含这次新建的分类
+    names = {c["id"]: c["name"] for c in cats}
+    clf = Classifier({**ctx.cfg, "categories": cats}, year=ctx.now.year)
     lines = [f"✅ 已添加订阅源 {code(title)}，明天的每日抓取起生效。", ""]
     lines.append(f"- feed 地址：`{p.feed_url}`")
     if p.discovered:
         lines.append(f"- 从 `{url}` 自动发现")
         if p.others:
             lines.append("- 其他候选（没有使用）：" + "、".join(f"`{u}`" for u in p.others))
-    lines.append(f"- 分类：{'固定为 ' + names[cmd.category] + f'（`{cmd.category}`）' if cmd.category else '自动（按关键词规则）'}")
+    if created:
+        lines.append(f"- 分类：新建了分类 {names[cat_id]}（`{cat_id}`），这个源固定到它"
+                     f"（写入 `{CATEGORIES_EXTRA_FILE}`；新分类只收固定到它的源，没有关键词规则）")
+    elif cat_id:
+        lines.append(f"- 分类：固定为 {names[cat_id]}（`{cat_id}`）")
+    else:
+        lines.append("- 分类：自动（按关键词规则）")
     if unblocked_by:
         lines.append(f"- 这个源之前被 {unblocked_by} 屏蔽，已顺便解除屏蔽")
     lines.append(f"- 写入 `{ctx.custom_rel()}`（`keedIssue=\"{ctx.number}\"`）；重新打开这个 issue 即可撤销")
     entries = sorted(p.entries, key=lambda e: -(e.ts or 0))[:PREVIEW_N]
     lines += ["", f"最近 {len(entries)} 篇和会被分到的类：" if entries else "feed 里暂时没有文章。"]
     for e in entries:
-        cat = clf.category("", e.title, e.summary, pinned=cmd.category)
+        cat = clf.category("", e.title, e.summary, pinned=cat_id)
         hot = "🔥 " if clf.hot(e.title) else ""
         lines.append(f"- {hot}{code(e.title)} → {names.get(cat, cat)}")
     return "\n".join(lines)
@@ -610,9 +660,9 @@ def apply_block_feed(ctx: Ctx, url: str) -> Result:
     n, key = ctx.number, normalize_url(url)
     b = Blocklist(ctx.cfg, ctx.root).feed_block(url)
     if b and b.where == "file":
-        return _noop(ctx, "feed-", url, f"这个源已经被 {_by(b.issue)} 屏蔽")
+        return _noop(ctx, BLOCK, url, f"这个源已经被 {_by(b.issue)} 屏蔽")
     if b:
-        return _noop(ctx, "feed-", url, f"这个源已经被 `config/keed.yml` 的 exclude_feeds（{code(b.entry)}）排除")
+        return _noop(ctx, BLOCK, url, f"这个源已经被 `config/keed.yml` 的 exclude_feeds（{code(b.entry)}）排除")
     subs = all_subscriptions(ctx).get(key)
     if not subs:
         return fail_result(ctx, f"任何合集里都没有地址为 `{url}` 的订阅源（按规范化 URL 精确匹配，不是子串）。",
@@ -625,7 +675,7 @@ def apply_block_feed(ctx: Ctx, url: str) -> Result:
     return Result(
         f"🚫 已屏蔽订阅源 {code(s.title)}（`{s.url}`，在 {where}）。{_recent_line(cnt)}\n\n"
         f"写入 `{BLOCKED_FEEDS_FILE}`，明天的每日抓取起生效；重新打开这个 issue 即可撤销。",
-        close=True, message=f"订阅源：feed- #{n} {one_line(s.title or s.url)}",
+        close=True, message=f"订阅源：{BLOCK} #{n} {one_line(s.title or s.url)}",
         effects=[{"op": "add_block", "file": BLOCKED_FEEDS_FILE, "line": line}])
 
 
@@ -661,9 +711,9 @@ def apply_block_group(ctx: Ctx, coll: str, group: str) -> Result:
     entry = f"{coll}/{group}"
     b = Blocklist(ctx.cfg, ctx.root).group_block(coll, group)
     if b and b.where == "file":
-        return _noop(ctx, "group-", entry, f"分组 {code(entry)} 已经被 {_by(b.issue)} 屏蔽")
+        return _noop(ctx, GROUP, entry, f"分组 {code(entry)} 已经被 {_by(b.issue)} 屏蔽")
     if b:
-        return _noop(ctx, "group-", entry,
+        return _noop(ctx, GROUP, entry,
                      f"分组 {code(group)} 已经被 `config/keed.yml` 的 exclude_groups 排除（所有合集）")
     line = block_line(entry, n)
     append_line(ctx.root / BLOCKED_GROUPS_FILE, line, GROUPS_HEADER)
@@ -673,7 +723,7 @@ def apply_block_group(ctx: Ctx, coll: str, group: str) -> Result:
     return Result(
         f"🚫 已屏蔽分组 {code(entry)}（{n_feeds} 个源）。{_recent_line(cnt)}\n\n"
         f"写入 `{BLOCKED_GROUPS_FILE}`，明天的每日抓取起生效；重新打开这个 issue 即可撤销。",
-        close=True, message=f"订阅源：group- #{n} {one_line(entry)}",
+        close=True, message=f"订阅源：{GROUP} #{n} {one_line(entry)}",
         effects=[{"op": "add_block", "file": BLOCKED_GROUPS_FILE, "line": line}])
 
 
@@ -741,12 +791,34 @@ def _undo_one(ctx: Ctx, e: dict, others: dict[str, list[dict]]) -> str:
         append_line(path, e["line"], HEADERS.get(file, ""))
         return f"恢复了 `{file}` 里的屏蔽行 `{e['line']}`"
 
+    if op == "add_category":
+        cat = parse_extra_line(e["line"])
+        users = [f for src in ctx.cfg.get("sources", []) for f in read_collection(ctx.root, src) or []
+                 if f.category == cat.id]
+        if users:
+            return (f"分类 {code(cat.name)}（`{cat.id}`）是 #{n} 新建的，但还有 {len(users)} 个源固定到它"
+                    f"（{code(users[0].title or users[0].url)} 等），保留")
+        if _remove_extra_category(path, cat.id, n):
+            return f"从 `{file}` 删除了分类 {code(cat.name)}（`{cat.id}`）"
+        return f"分类 `{cat.id}` 已经不在 `{file}` 里，跳过"
+
     return f"未知的效果 {code(op)}，跳过"
+
+
+def _remove_extra_category(path: Path, cat_id: str, number: int) -> bool:
+    if not path.exists():
+        return False
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    keep = [raw for raw in lines if not ((c := parse_extra_line(raw)) and c.id == cat_id and c.issue == number)]
+    if len(keep) == len(lines):
+        return False
+    path.write_text("".join(keep), encoding="utf-8")
+    return True
 
 
 # ---------------------------------------------------------------- 提交到 main
 
-BASE_PATHS = (BLOCKED_FEEDS_FILE, BLOCKED_GROUPS_FILE, EFFECTS_FILE)
+BASE_PATHS = (BLOCKED_FEEDS_FILE, BLOCKED_GROUPS_FILE, EFFECTS_FILE, CATEGORIES_EXTRA_FILE)
 
 
 def commit_change(root: Path, change: Change, repo=None) -> Result:

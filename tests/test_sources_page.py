@@ -112,7 +112,7 @@ def sources_env(env):
         "# 机器维护：feed- 命令写入\n"
         "http://www.blocked.example.com/rss/  # #12\n"
         "https://blog-a.example.com  # #99   （只是前缀，不能误伤 Blog A）\n", encoding="utf-8")
-    (root / "config/blocked_groups.txt").write_text("# 注释\n\nBig/Blogs # #13\n", encoding="utf-8")
+    (root / "config/blocked_groups.txt").write_text("# 注释\n\nBig/Blogs # #13\nGhost/Gone  # #14\n", encoding="utf-8")
 
     docs = data / "docs"
     for d in range(20, 28):   # 12-20 … 12-27 每天 Blog A 一篇；只有最近 7 份（含今天）计入近 7 天
@@ -158,9 +158,12 @@ def test_sources_json_lists_every_feed_with_counts_status_and_block_state(source
     assert by_url[FEED_IT]["blocked"] == {"by": "group", "issue": None}   # keed.yml 里的排除分组，没有 issue
     assert by_url[FEED_IT]["status"] is None                                # 没有抓取
 
+    # 已屏蔽分组直接来自屏蔽列表文件（按文件顺序）和 keed.yml（collection 为 null：所有合集里的同名分组）
     assert src["blocked_groups"] == [
-        {"collection": "Big", "group": "Italiano", "issue": None, "feeds": 1},
         {"collection": "Big", "group": "Blogs", "issue": 13, "feeds": 1},
+        {"collection": "Ghost", "group": "Gone", "issue": 14, "feeds": 0},     # OPML 里已经没有的分组也列出
+        {"collection": None, "group": "Italiano", "issue": None, "feeds": 1},
+        {"collection": None, "group": "reddit", "issue": None, "feeds": 0},
     ]
 
 
@@ -173,7 +176,9 @@ def test_missing_block_list_files_mean_nothing_is_blocked(env):
 
     src = read_json(data / "docs" / "sources.json")
     assert [(f["url"], f["blocked"], f["status"]) for f in src["feeds"]] == [(FEED_A, None, "ok")]
-    assert src["blocked_groups"] == []
+    # 只剩 keed.yml 的 exclude_groups（直接列出，不从源反推）
+    assert src["blocked_groups"] == [{"collection": None, "group": g, "issue": None, "feeds": 0}
+                                     for g in cfg["exclude_groups"]]
 
 
 # ---------------------------------------------------------------- sources.html（node 执行页面脚本）
@@ -208,7 +213,8 @@ setTimeout(() => {
     if (a.type === "input" || a.type === "change") { el(a.id).value = a.value; fire(a.id, a.type); }
     else if (a.type === "click") fire(a.id, "click");
     else if (a.type === "submit") { el("addurl").value = a.url; el("addcat").value = a.cat || "";
-      snaps.push({ prevented: fire("add", "submit") }); }
+      fire("addcat", "change"); el("addnew").value = a.newcat || "";
+      snaps.push({ prevented: fire("add", "submit"), newHidden: el("addnew").hidden }); }
     else if (a.type === "snap") snap();
   }
   snap();
@@ -258,7 +264,7 @@ def test_default_view_groups_unblocked_feeds_with_block_buttons(sources_env):
 def test_blocked_feeds_and_groups_are_listed_separately_with_their_issue(sources_env):
     _, data = sources_env
     b = run_page(data)[-1]["blocked"]
-    assert FEED_BLK in b and "Big / Blogs" in b and "Big / Italiano" in b
+    assert FEED_BLK in b and "Big / Blogs" in b and "Italiano（所有合集）" in b and "keed.yml" in b
     assert 'href="https://github.com/kangqf/keed/issues/12"' in b
     assert 'href="https://github.com/kangqf/keed/issues/13"' in b
     assert FEED_X not in b and FEED_IT not in b       # 整组屏蔽的源只在分组下计数，不逐个列出
@@ -330,3 +336,63 @@ def test_long_list_renders_in_batches_of_100(env):
     assert len(rows(snaps[3]["list"])) == 100 and snaps[3]["more"] is True
     # 分组标题跨批次不重复
     assert snaps[2]["list"].count("group-%3A%20CustomRSS%2FG2") == 1
+
+
+# ---------------------------------------------------------------- 票 19：分类下拉框（含新建的分类和「新分类…」）
+
+@pytest.fixture
+def extra_cat_env(env):
+    cfg, data, set_feeds = env
+    root = Path(cfg["_root"])
+    (root / "config").mkdir(parents=True, exist_ok=True)
+    (root / "config/categories_extra.txt").write_text("c-30caea\t供应链安全  # #77\n", encoding="utf-8")
+    from crawler.config import load_config
+
+    cfg = {**load_config(root=root), "sources": cfg["sources"], "fetch": cfg["fetch"]}
+    set_feeds([("", "Blog A", FEED_A)])
+    run_daily(data, cfg, getter=FakeHTTP({FEED_A: rss("Blog A", [])}), now=bj(2026, 12, 28, 7, 41))
+    return cfg, data
+
+
+def test_category_list_in_sources_json_and_dropdown_includes_new_categories(extra_cat_env):
+    _, data = extra_cat_env
+    src = read_json(data / "docs" / "sources.json")
+    assert [c["id"] for c in src["categories"]][-2:] == ["c-30caea", "misc"]
+    page = (data / "docs" / "sources.html").read_text(encoding="utf-8")
+    opts = re.findall(r'<option value="([^"]*)">([^<]*)</option>', page.split('id="addcat"')[1].split("</select>")[0])
+    assert opts[0] == ("", "自动分类") and ("c-30caea", "供应链安全") in opts
+    assert opts.index(("c-30caea", "供应链安全")) < opts.index(("misc", "综合"))
+    assert opts[-1][1] == "新分类…"
+
+
+def test_page_script_takes_command_prefixes_from_python():
+    """前缀只在 crawler/site.py 定义：页面脚本模板里不能再写死。"""
+    from crawler.sources_page import _SCRIPT
+
+    for p in ("feed+:", "feed-:", "group-:"):
+        assert p not in _SCRIPT
+
+
+@needs_node
+def test_new_category_option_shows_input_and_generates_feed_add_with_the_name(extra_cat_env):
+    _, data = extra_cat_env
+    s = run_page(data, [{"type": "submit", "url": "https://n.example.com/rss", "cat": "__new__", "newcat": "  AI  Agent 安全 "}])
+    assert s[0]["newHidden"] is False
+    assert [issue_query(u) for u in s[-1]["opened"]] == [{"labels": "feed", "title": "feed+: https://n.example.com/rss AI Agent 安全"}]
+    s = run_page(data, [{"type": "submit", "url": "https://n.example.com/rss", "cat": "__new__", "newcat": "  "}])[-1]
+    assert s["opened"] == [] and "分类名" in s["addmsg"]
+    s = run_page(data, [{"type": "submit", "url": "https://n.example.com/rss", "cat": "c-30caea"}])
+    assert s[0]["newHidden"] is True
+    assert [issue_query(u) for u in s[-1]["opened"]] == [{"labels": "feed", "title": "feed+: https://n.example.com/rss c-30caea"}]
+
+
+def test_group_rules_never_block_ungrouped_feeds_in_crawler_or_page(env):
+    """「合集/」这种空分组的屏蔽行不会屏蔽没有分组的源；抓取端和页面用同一个判断。"""
+    cfg, data, set_feeds = env
+    set_feeds([("", "Blog A", FEED_A)])
+    (Path(cfg["_root"]) / "config/blocked_groups.txt").write_text("CustomRSS/  # #15\n", encoding="utf-8")
+    http = FakeHTTP({FEED_A: rss("Blog A", [])})
+    run_daily(data, cfg, getter=http, now=bj(2026, 12, 28, 7, 41))
+    assert http.calls == [FEED_A]                                # 抓取端照常抓
+    src = read_json(data / "docs" / "sources.json")
+    assert [(f["url"], f["blocked"]) for f in src["feeds"]] == [(FEED_A, None)]

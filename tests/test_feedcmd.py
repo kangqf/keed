@@ -252,7 +252,7 @@ def test_feed_add_homepage_whose_discovered_feed_is_already_subscribed(repo):
     ("feed+: https://bad.example.com/feed", {"https://bad.example.com/feed": b"\x00\x01 definitely not xml <<<"},
      "解析失败"),
     ("feed+: https://gone.example.com/feed", {}, "404"),
-    ("feed+: https://ok.example.com/feed nosuchcat", {}, "分类id"),
+    ("feed+: https://ok.example.com/feed C# 安全", {}, "分类名"),
     ("feed+: ftp://ok.example.com/feed", {}, "不是 http(s) 地址"),
 ])
 def test_feed_add_failures_reply_reason_keep_issue_open_and_change_nothing(repo, title, routes, needle):
@@ -733,3 +733,137 @@ def test_broken_custom_opml_makes_feed_command_and_daily_fail_loudly(repo, tmp_p
     assert gh.comments == [] and gh.closed == []
     with pytest.raises(OpmlError):
         run_daily(tmp_path / "data", cfg, getter=FakeHTTP({}), now=NOW)
+
+
+# ---------------------------------------------------------------- 票 19：分类按 id / 名称匹配，匹配不上就新建
+
+def extra_lines(root: Path) -> list[str]:
+    p = root / "config/categories_extra.txt"
+    return [l for l in p.read_text(encoding="utf-8").splitlines() if l and not l.startswith("#")] if p.exists() else []
+
+
+@pytest.mark.parametrize("cat,want", [
+    ("WEB", "web"),               # id，不区分大小写
+    ("web安全", "web"),            # 名称「Web 安全」，忽略空格、不区分大小写
+    ("  威胁情报 与恶意软件 ", "threat"),
+])
+def test_feed_add_category_matches_existing_id_then_name(repo, cat, want):
+    cfg, root = repo
+    gh = FakeGitHub([issue(70, f"feed+: {NEW_FEED} {cat}")])
+    run(cfg, root, gh, FakeHTTP({NEW_FEED: rss("New Blog", POSTS)}), 70)
+    assert custom_outlines(root)[-1]["keedCategory"] == want
+    assert extra_lines(root) == [] and "新建" not in gh.last_comment(70)
+
+
+@pytest.mark.parametrize("cat,cat_id", [
+    ("AI Security", "ai-security"),          # ASCII：小写、空格换成 -
+    ("供应链安全", "c-30caea"),               # 非 ASCII：c- 加 sha1 前 6 位
+    ("C++ Sec", "c-8a6d9c"),                 # ASCII 但有不能放进 id 的字符：同样用 sha1
+])
+def test_feed_add_unknown_category_creates_it(repo, cat, cat_id):
+    cfg, root = repo
+    gh = FakeGitHub([issue(71, f"feed+: {NEW_FEED} {cat}")])
+    run(cfg, root, gh, FakeHTTP({NEW_FEED: rss("New Blog", POSTS)}), 71)
+    assert extra_lines(root) == [f"{cat_id}\t{cat}  # #71"]
+    assert custom_outlines(root)[-1]["keedCategory"] == cat_id
+    body = gh.last_comment(71)
+    assert f"新建了分类 {cat}（`{cat_id}`）" in body
+    assert body.count(f"→ {cat}") == 5                     # 预览按新分类显示
+    assert effects(root)["71"][0] == {"op": "add_category", "file": "config/categories_extra.txt",
+                                      "line": f"{cat_id}\t{cat}  # #71"}
+    assert gh.closed == [71]
+
+
+def test_new_category_id_never_collides_with_existing_ids(repo):
+    cfg, root = repo
+    (root / "config/categories_extra.txt").write_text("ai-sec\tAI 安全  # #5\n", encoding="utf-8")
+    gh = FakeGitHub([issue(72, f"feed+: {NEW_FEED} AI sec")])
+    run(cfg, root, gh, FakeHTTP({NEW_FEED: rss("New Blog", POSTS)}), 72)
+    assert extra_lines(root) == ["ai-sec\tAI 安全  # #5", "ai-sec-2\tAI sec  # #72"]
+    assert custom_outlines(root)[-1]["keedCategory"] == "ai-sec-2"
+
+
+def test_existing_extra_category_is_matched_by_name(repo):
+    cfg, root = repo
+    (root / "config/categories_extra.txt").write_text("c-850caa\tAI 安全  # #5\n", encoding="utf-8")
+    gh = FakeGitHub([issue(73, f"feed+: {NEW_FEED} ai安全")])
+    run(cfg, root, gh, FakeHTTP({NEW_FEED: rss("New Blog", POSTS)}), 73)
+    assert extra_lines(root) == ["c-850caa\tAI 安全  # #5"]
+    assert custom_outlines(root)[-1]["keedCategory"] == "c-850caa"
+
+
+OTHER_FEED = "https://other.example.org/rss"
+
+
+def test_undo_removes_category_created_by_this_issue_when_nothing_else_uses_it(repo):
+    cfg, root = repo
+    gh = FakeGitHub([issue(74, f"feed+: {NEW_FEED} AI Security")])
+    run(cfg, root, gh, FakeHTTP({NEW_FEED: rss("New Blog", POSTS)}), 74)
+    reopen_and_run(cfg, root, gh, 74)
+    assert extra_lines(root) == []
+    assert (root / "config/rss/CustomRSS.opml").read_text(encoding="utf-8") == CUSTOM
+    assert "删除了分类" in gh.last_comment(74) and "AI Security" in gh.last_comment(74)
+
+
+def test_undo_keeps_created_category_while_another_feed_is_pinned_to_it(repo):
+    cfg, root = repo
+    http = FakeHTTP({NEW_FEED: rss("New Blog", POSTS), OTHER_FEED: rss("Other", POSTS)})
+    gh = FakeGitHub([issue(74, f"feed+: {NEW_FEED} AI Security"), issue(75, f"feed+: {OTHER_FEED} ai security")])
+    run(cfg, root, gh, http, 74)
+    run(cfg, root, gh, http, 75)
+    assert extra_lines(root) == ["ai-security\tAI Security  # #74"]
+    assert custom_outlines(root)[-1]["keedCategory"] == "ai-security"
+
+    reopen_and_run(cfg, root, gh, 74)          # #75 的源还固定在这个分类上：保留
+    assert extra_lines(root) == ["ai-security\tAI Security  # #74"]
+    assert "保留" in gh.last_comment(74)
+    reopen_and_run(cfg, root, gh, 75)          # 分类不是 #75 新建的：撤销 #75 不删它
+    assert extra_lines(root) == ["ai-security\tAI Security  # #74"]
+    assert [o.get("keedIssue") for o in custom_outlines(root)] == [None, None]
+
+
+@pytest.mark.skipif(__import__("shutil").which("git") is None, reason="没有 git")
+def test_push_commits_everything_a_feed_add_with_new_category_changed(repo, tmp_path):
+    from crawler.feedcmd import MainRepo
+
+    cfg, seed = repo
+    remote = tmp_path / "remote.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(remote))
+    git(seed, "init", "-q", "-b", "main")
+    git(seed, "-c", "user.name=t", "-c", "user.email=t@x", "add", "-A")
+    git(seed, "-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "-m", "init")
+    git(seed, "push", "-q", str(remote), "main")
+    work, check = tmp_path / "work", tmp_path / "check"
+    git(tmp_path, "clone", "-q", str(remote), str(work))
+    git(work, "config", "user.name", "t")
+    git(work, "config", "user.email", "t@x")
+    cfg = {**cfg, "_root": str(work)}
+    gh = FakeGitHub([issue(76, f"feed+: {NEW_FEED} 供应链安全")])
+    handle_feed_issue(work, cfg, 76, gh=gh, getter=FakeHTTP({NEW_FEED: rss("New Blog", POSTS)}), now=NOW,
+                      repo=MainRepo(work, cfg))
+    git(tmp_path, "clone", "-q", str(remote), str(check))
+    assert extra_lines(check) == ["c-30caea\t供应链安全  # #76"]
+    assert custom_outlines(check)[-1]["keedCategory"] == "c-30caea"
+    assert list(effects(check)) == ["76"]
+    assert git(check, "status", "--porcelain") == "" and git(work, "status", "--porcelain") == ""
+
+
+def test_daily_run_puts_articles_of_feed_pinned_to_new_category_under_it(repo, tmp_path):
+    from crawler.daily import run_daily
+
+    cfg, root = repo
+    gh = FakeGitHub([issue(77, f"feed+: {NEW_FEED} 供应链安全")])
+    run(cfg, root, gh, FakeHTTP({NEW_FEED: rss("New Blog", POSTS)}), 77)
+
+    nxt = load_config(root=root)              # 第二天的每日抓取：重新加载配置
+    nxt["sources"] = cfg["sources"]
+    data = tmp_path / "data"
+    run_daily(data, nxt, getter=FakeHTTP({NEW_FEED: rss("New Blog", POSTS[:2])}), now=bj(2026, 12, 28, 7, 30))
+    day = json.loads((data / "docs/feed/2026-12-28.json").read_text(encoding="utf-8"))
+    assert {it["category"] for it in day["items"]} == {"c-30caea"}
+    assert [c["id"] for c in day["categories"]][-2:] == ["c-30caea", "misc"]
+    assert {"id": "c-30caea", "name": "供应链安全"} in day["categories"]
+    page = (data / "docs/day/2026-12-28.html").read_text(encoding="utf-8")
+    assert "供应链安全" in page
+    idx = json.loads((data / "docs/index.json").read_text(encoding="utf-8"))
+    assert {"id": "c-30caea", "name": "供应链安全"} in idx["categories"]
