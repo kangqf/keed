@@ -1,47 +1,27 @@
 {
- "updated": "2026-12-28 11:00",
+ "updated": "2026-12-29 12:46",
  "feeds": 738,
- "ok": 727,
+ "ok": 732,
  "failed": [
   {
-   "url": "https://appsec-labs.com/blog/feed/",
-   "title": "AppSec-Labs | Application Security",
-   "error": "HTTPError: 415 Client Error: Unsupported Media Type for url: https://appsec-labs.com/blog/feed/"
+   "url": "https://addyo.substack.com/feed",
+   "title": "Addy Osmani",
+   "error": "HTTPError: 403 Client Error: Forbidden for url: https://addyo.substack.com/feed"
   },
   {
-   "url": "https://avleonov.com/feed/",
-   "title": "Alexander V. Leonov",
-   "error": "ConnectionError: HTTPSConnectionPool(host='avleonov.com', port=443): Read timed out."
+   "url": "https://blog.yazawaniko.com/index.php/feed",
+   "title": "Kiritake Kumi ‘s Blog",
+   "error": "HTTPError: 525 Server Error: <none> for url: https://blog.yazawaniko.com/index.php/feed"
   },
   {
-   "url": "https://guage.cool/atom.xml",
-   "title": "半块西瓜皮",
-   "error": "ConnectTimeout: HTTPSConnectionPool(host='guage.cool', port=443): Max retries exceeded with url: /atom.xml (Caused by ConnectTimeoutError(<HTTPSConnection(host='guage.cool', port=443) at 0x7f848c55daf"
+   "url": "https://importai.substack.com/feed",
+   "title": "Import AI（Jack Clark）",
+   "error": "HTTPError: 403 Client Error: Forbidden for url: https://importai.substack.com/feed"
   },
   {
-   "url": "https://holmesian.org/feed",
-   "title": "Holmesian Blog",
-   "error": "HTTPError: 522 Server Error: Connection Timeout with Origin Server for url: https://holmesian.org/feed"
-  },
-  {
-   "url": "https://isc.sans.edu/rssfeed.xml",
-   "title": "SANS Internet Storm Center, InfoCON: green",
-   "error": "ValueError: 返回的是 HTML 页面，不是 RSS/Atom（源可能已失效或被 WAF 拦截）"
-  },
-  {
-   "url": "https://maxkersten.nl/feed/",
-   "title": "Max Kersten",
-   "error": "ConnectTimeout: HTTPSConnectionPool(host='maxkersten.nl', port=443): Max retries exceeded with url: /feed/ (Caused by ConnectTimeoutError(<HTTPSConnection(host='maxkersten.nl', port=443) at 0x7f848cd1"
-  },
-  {
-   "url": "https://shkspr.mobi/blog/feed/",
-   "title": "shkspr.mobi",
-   "error": "HTTPError: 415 Client Error: Unsupported Media Type for url: https://shkspr.mobi/blog/feed/"
-  },
-  {
-   "url": "https://threatninja.net/feed/",
-   "title": "Threatninja.net",
-   "error": "HTTPError: 415 Client Error: Unsupported Media Type for url: https://threatninja.net/feed/"
+   "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml",
+   "title": "Anthropic News（社区代抓）",
+   "error": "HTTPError: 503 Server Error: Backend.max_conn reached for url: https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml"
   },
   {
    "url": "https://tutsplus.com/posts.atom",
@@ -52,11 +32,6 @@
    "url": "https://www.4hou.com/feed",
    "title": "嘶吼 RoarTalk – 网络安全行业综合服务平台,4hou.com",
    "error": "ReadTimeout: HTTPSConnectionPool(host='www.4hou.com', port=443): Read timed out. (read timeout=15)"
-  },
-  {
-   "url": "https://www.hackingarticles.in/feed/",
-   "title": "Hacking Articles",
-   "error": "HTTPError: 415 Client Error: Unsupported Media Type for url: https://www.hackingarticles.in/feed/"
   }
  ]
 }
