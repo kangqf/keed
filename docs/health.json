@@ -1,17 +1,22 @@
 {
- "updated": "2026-12-29 12:46",
+ "updated": "2026-12-30 11:35",
  "feeds": 738,
- "ok": 732,
+ "ok": 729,
  "failed": [
+  {
+   "url": "http://leybreeze.com/blog/?feed=rss2",
+   "title": "微风的网络日志",
+   "error": "ReadTimeout: HTTPSConnectionPool(host='leybreeze.com', port=443): Read timed out. (read timeout=8)"
+  },
   {
    "url": "https://addyo.substack.com/feed",
    "title": "Addy Osmani",
    "error": "HTTPError: 403 Client Error: Forbidden for url: https://addyo.substack.com/feed"
   },
   {
-   "url": "https://blog.yazawaniko.com/index.php/feed",
-   "title": "Kiritake Kumi ‘s Blog",
-   "error": "HTTPError: 525 Server Error: <none> for url: https://blog.yazawaniko.com/index.php/feed"
+   "url": "https://holmesian.org/feed",
+   "title": "Holmesian Blog",
+   "error": "HTTPError: 522 Server Error: Connection Timeout with Origin Server for url: https://holmesian.org/feed/"
   },
   {
    "url": "https://importai.substack.com/feed",
@@ -19,19 +24,29 @@
    "error": "HTTPError: 403 Client Error: Forbidden for url: https://importai.substack.com/feed"
   },
   {
-   "url": "https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml",
-   "title": "Anthropic News（社区代抓）",
-   "error": "HTTPError: 503 Server Error: Backend.max_conn reached for url: https://raw.githubusercontent.com/Olshansk/rss-feeds/main/feeds/feed_anthropic_news.xml"
-  },
-  {
    "url": "https://tutsplus.com/posts.atom",
    "title": "Envato Tuts+ Code - Mobile Development",
    "error": "HTTPError: 403 Client Error: Forbidden for url: https://tutsplus.com/posts.atom"
   },
   {
+   "url": "https://weaviate.io/blog/rss.xml",
+   "title": "Weaviate Blog",
+   "error": "ReadTimeout: HTTPSConnectionPool(host='weaviate.io', port=443): Read timed out. (read timeout=8)"
+  },
+  {
    "url": "https://www.4hou.com/feed",
    "title": "嘶吼 RoarTalk – 网络安全行业综合服务平台,4hou.com",
    "error": "ReadTimeout: HTTPSConnectionPool(host='www.4hou.com', port=443): Read timed out. (read timeout=15)"
+  },
+  {
+   "url": "https://www.seozac.com/feed/",
+   "title": "搜索引擎优化排名",
+   "error": "HTTPError: 500 Server Error: Internal Server Error for url: https://www.seozac.com/feed/"
+  },
+  {
+   "url": "https://www.zolkos.com/feed.xml",
+   "title": "Rob Zolkos",
+   "error": "ReadTimeout: HTTPSConnectionPool(host='www.zolkos.com', port=443): Read timed out. (read timeout=8)"
   }
  ]
 }
