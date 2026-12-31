@@ -1,22 +1,22 @@
 {
- "updated": "2026-12-30 11:35",
+ "updated": "2026-12-31 11:45",
  "feeds": 738,
- "ok": 729,
+ "ok": 731,
  "failed": [
-  {
-   "url": "http://leybreeze.com/blog/?feed=rss2",
-   "title": "微风的网络日志",
-   "error": "ReadTimeout: HTTPSConnectionPool(host='leybreeze.com', port=443): Read timed out. (read timeout=8)"
-  },
   {
    "url": "https://addyo.substack.com/feed",
    "title": "Addy Osmani",
    "error": "HTTPError: 403 Client Error: Forbidden for url: https://addyo.substack.com/feed"
   },
   {
-   "url": "https://holmesian.org/feed",
-   "title": "Holmesian Blog",
-   "error": "HTTPError: 522 Server Error: Connection Timeout with Origin Server for url: https://holmesian.org/feed/"
+   "url": "https://avleonov.com/feed/",
+   "title": "Alexander V. Leonov",
+   "error": "ConnectTimeout: HTTPSConnectionPool(host='avleonov.com', port=443): Max retries exceeded with url: /feed/ (Caused by ConnectTimeoutError(<HTTPSConnection(host='avleonov.com', port=443) at 0x7f07643ea4"
+  },
+  {
+   "url": "https://guage.cool/atom.xml",
+   "title": "半块西瓜皮",
+   "error": "ConnectTimeout: HTTPSConnectionPool(host='guage.cool', port=443): Max retries exceeded with url: /atom.xml (Caused by ConnectTimeoutError(<HTTPSConnection(host='guage.cool', port=443) at 0x7f075446a06"
   },
   {
    "url": "https://importai.substack.com/feed",
@@ -29,11 +29,6 @@
    "error": "HTTPError: 403 Client Error: Forbidden for url: https://tutsplus.com/posts.atom"
   },
   {
-   "url": "https://weaviate.io/blog/rss.xml",
-   "title": "Weaviate Blog",
-   "error": "ReadTimeout: HTTPSConnectionPool(host='weaviate.io', port=443): Read timed out. (read timeout=8)"
-  },
-  {
    "url": "https://www.4hou.com/feed",
    "title": "嘶吼 RoarTalk – 网络安全行业综合服务平台,4hou.com",
    "error": "ReadTimeout: HTTPSConnectionPool(host='www.4hou.com', port=443): Read timed out. (read timeout=15)"
@@ -42,11 +37,6 @@
    "url": "https://www.seozac.com/feed/",
    "title": "搜索引擎优化排名",
    "error": "HTTPError: 500 Server Error: Internal Server Error for url: https://www.seozac.com/feed/"
-  },
-  {
-   "url": "https://www.zolkos.com/feed.xml",
-   "title": "Rob Zolkos",
-   "error": "ReadTimeout: HTTPSConnectionPool(host='www.zolkos.com', port=443): Read timed out. (read timeout=8)"
   }
  ]
 }
