@@ -1,22 +1,12 @@
 {
- "updated": "2026-12-31 11:45",
+ "updated": "2027-01-01 11:52",
  "feeds": 738,
- "ok": 731,
+ "ok": 733,
  "failed": [
   {
    "url": "https://addyo.substack.com/feed",
    "title": "Addy Osmani",
    "error": "HTTPError: 403 Client Error: Forbidden for url: https://addyo.substack.com/feed"
-  },
-  {
-   "url": "https://avleonov.com/feed/",
-   "title": "Alexander V. Leonov",
-   "error": "ConnectTimeout: HTTPSConnectionPool(host='avleonov.com', port=443): Max retries exceeded with url: /feed/ (Caused by ConnectTimeoutError(<HTTPSConnection(host='avleonov.com', port=443) at 0x7f07643ea4"
-  },
-  {
-   "url": "https://guage.cool/atom.xml",
-   "title": "半块西瓜皮",
-   "error": "ConnectTimeout: HTTPSConnectionPool(host='guage.cool', port=443): Max retries exceeded with url: /atom.xml (Caused by ConnectTimeoutError(<HTTPSConnection(host='guage.cool', port=443) at 0x7f075446a06"
   },
   {
    "url": "https://importai.substack.com/feed",
