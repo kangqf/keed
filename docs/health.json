@@ -1,12 +1,27 @@
 {
- "updated": "2027-01-01 11:52",
+ "updated": "2027-01-02 11:33",
  "feeds": 738,
- "ok": 733,
+ "ok": 729,
  "failed": [
+  {
+   "url": "http://securityuncorked.com/feed/",
+   "title": "Security Uncorked",
+   "error": "ReadTimeout: HTTPSConnectionPool(host='securityuncorked.com', port=443): Read timed out. (read timeout=15)"
+  },
   {
    "url": "https://addyo.substack.com/feed",
    "title": "Addy Osmani",
    "error": "HTTPError: 403 Client Error: Forbidden for url: https://addyo.substack.com/feed"
+  },
+  {
+   "url": "https://avleonov.com/feed/",
+   "title": "Alexander V. Leonov",
+   "error": "ConnectTimeout: HTTPSConnectionPool(host='avleonov.com', port=443): Max retries exceeded with url: /feed/ (Caused by ConnectTimeoutError(<HTTPSConnection(host='avleonov.com', port=443) at 0x7fe2c4b597"
+  },
+  {
+   "url": "https://holmesian.org/feed",
+   "title": "Holmesian Blog",
+   "error": "HTTPError: 522 Server Error: Connection Timeout with Origin Server for url: https://holmesian.org/feed"
   },
   {
    "url": "https://importai.substack.com/feed",
@@ -22,6 +37,11 @@
    "url": "https://www.4hou.com/feed",
    "title": "嘶吼 RoarTalk – 网络安全行业综合服务平台,4hou.com",
    "error": "ReadTimeout: HTTPSConnectionPool(host='www.4hou.com', port=443): Read timed out. (read timeout=15)"
+  },
+  {
+   "url": "https://www.chiark.greenend.org.uk/~sgtatham/quasiblog/feed.xml",
+   "title": "chiark.greenend.org.uk/~sgtatham",
+   "error": "ConnectionError: HTTPSConnectionPool(host='www.chiark.greenend.org.uk', port=443): Max retries exceeded with url: /~sgtatham/quasiblog/feed.xml (Caused by NewConnectionError(\"HTTPSConnection(host='www"
   },
   {
    "url": "https://www.seozac.com/feed/",
